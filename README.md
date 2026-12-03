@@ -1,12 +1,19 @@
-# TSE Watchdog — v0.3 dashboard & archive update
+# TSE Watchdog — v0.3.1 latest-market lookup
 
 Read-only research application for Tehran/IFB equities, purchased calls (ض), and purchased puts (ط). Not an execution system. The primary interface is a compact color-coded watchlist: current underlying, bid/ask, trigger, entry range, move needed, stop, expiry scenario targets, return, R/R, score and illustrative size. No current quotes are bundled. Demo data is explicitly synthetic.
+
+## v0.3.1: Browse without recording a session
+
+- **Latest market** (`/browse`) requests the provider market board even outside trading hours. A 60-second cache limits repeat bulk requests; reload after one minute to retry. Feed errors remain visible. On total failure, it may show explicitly labeled cached or local archived quotes.
+- Enter an exact ticker (e.g. `ضملت9041`). If the bulk board does not contain it, the app uses TSETMC instrument search and requests the latest 400 daily records. Select an optional Gregorian Tehran date for an exact daily record. The chart displays up to 90 daily closing prices, not intraday candles. A missing date is never silently substituted.
+- **Local history** (`/history`) still browses previously recorded snapshots. Demo mode stays isolated from network data. The latest-market page does not change the trading engine, write trading snapshots or send alerts. Closed-market bids are not executable.
+- The provider endpoints are documented but live validation is blocked by DNS/network restrictions in the build environment. If a provider denies access, the app reports the error; it cannot guarantee data for all or expired contracts.
 
 ## v0.3: dashboard and browsing
 
 - Live view uses partial refresh every 30 seconds, without replacing the collapsible sections or column headers. Open/closed states persist in local storage. Browse/history pages do not auto-refresh.
 - Decision columns are first: status, ticker/type, ask, entry zone, move to entry; underlying spot and trigger have their own directional gap. Yellow positive percentages mean price must rise; green in-zone does **not** mean a buy signal. Hover or click/tap the question marks and use Escape to close. Selected tooltips include illustrative payoff diagrams and actual ask-versus-entry range diagrams.
-- `/browse` and `/history` support manual session date, ticker search, saved snapshot selection, all recorded instruments, related option chain and a timestamped historical last-price chart. Works when market is closed. The chart shows stored observations, not downloaded candles or invented prices; one observation is not a trend. At most 200 snapshots from a selected session are shown. Prior snapshots are not replaced by empty closed-session scans.
+- `/history` supports manual session date, ticker search, saved snapshot selection, all recorded instruments, related option chain and a timestamped historical last-price chart. Works when market is closed. The chart shows stored observations, not downloaded candles or invented prices; one observation is not a trend. At most 200 snapshots from a selected session are shown. Prior snapshots are not replaced by empty closed-session scans.
 - Two builds use the same application and analysis code: default SQLite (ncruces v0.25.0, compatible schema) and **portable** (`-tags portable`, standard library only). Portable is an explicit alternative with append-only `watchdog-history.jsonl`. It cannot read the existing SQLite database; retain that file and use the SQLite build for old history. Portable storage is for one process at a time and has no retention/indexed historical queries; browsing scans the JSONL file. Back up the history and archive old data periodically.
 
 ### Prebuilt Windows x64 portable edition

@@ -363,7 +363,11 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 		}
 		render(w, "browse.html", v)
 	}
-	mux.HandleFunc("/browse", browse)
+	if demo {
+		mux.HandleFunc("/browse", browse)
+	} else {
+		mux.HandleFunc("/browse", latestHandler(&marketBrowser{load: live, fetch: get}, store, c))
+	}
 	mux.HandleFunc("/history", browse)
 	return mux
 }
