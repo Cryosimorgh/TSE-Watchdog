@@ -1,0 +1,10 @@
+watchdog
+watchdog.exe
+*.sqlite*
+*-raw.json
+config.json
+.env
+
+*.jsonl
+watchdog-windows-amd64.exe
+watchdog-linux-amd64
