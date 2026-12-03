@@ -1,5 +1,24 @@
 # TSE Watchdog — v0.3.1 latest-market lookup
 
+<!-- watchdog-gallery:start -->
+## Feature gallery — v0.4–v0.6 previews
+
+These screenshots show newer local development builds using synthetic demo data. The application source currently on this branch is v0.3.1; the features pictured below are previews of later versions, not a claim that those releases are already published here.
+
+| Simple market research (v0.5) | Technical chart (v0.4) |
+| --- | --- |
+| ![Ranked upside and downside scenarios](docs/images/simple-preview.webp) | ![Price chart with technical regions and forecast bands](docs/images/chart-preview.webp) |
+| Historical return scenarios and positive-period frequency. | Price structure, support/resistance and trend shading. |
+
+| Watchlists (v0.6) | Workspace settings (v0.6) |
+| --- | --- |
+| ![Named watchlists and ticker bookmarks](docs/images/watchlists-preview.webp) | ![Customizable workspace settings](docs/images/settings-preview.webp) |
+| Bookmarks, named lists, notes and alert shortcuts. | Page layout, column visibility and appearance preferences. |
+
+Preview images are reduced in size for the README. Historical scenarios are not calibrated probabilities of profit.
+<!-- watchdog-gallery:end -->
+
+
 Read-only research application for Tehran/IFB equities, purchased calls (ض), and purchased puts (ط). Not an execution system. The primary interface is a compact color-coded watchlist: current underlying, bid/ask, trigger, entry range, move needed, stop, expiry scenario targets, return, R/R, score and illustrative size. No current quotes are bundled. Demo data is explicitly synthetic.
 
 ## v0.3.1: Browse without recording a session
