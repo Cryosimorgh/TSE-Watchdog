@@ -1,0 +1,10 @@
+v0.3 release validation
+- gofmt: applied.
+- Go 1.23.2 / Linux amd64, GOTOOLCHAIN=local GOPROXY=off go test -tags portable ./...: PASS (existing engine, parsing, history tests + directional colors, historical chart data, snapshot selection, archive/demo isolation and HTTP rendering tests).
+- go vet -tags portable ./...: PASS.
+- node --check web/ui.js: PASS.
+- CGO_ENABLED=0 portable Linux amd64 build: PASS; demo server started successfully.
+- CGO_ENABLED=0 GOOS=windows GOARCH=amd64 portable build: PASS (PE32+ x86-64); Windows execution not tested.
+- Browser UI test attempt blocked by environment (ERR_BLOCKED_BY_ADMINISTRATOR navigating to loopback). Browser interactions are not certified by end-to-end testing.
+- SQLite default build retains pinned ncruces/go-sqlite3 v0.25.0. Module proxy DNS/network denied; no full SQLite build/test possible here. Run go mod tidy and go test ./... on a connected machine.
+- Live market feed validation and trading signal calibration remain outstanding. No live recommendations are shipped.

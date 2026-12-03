@@ -1,0 +1,274 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const base = "https://cdn.tsetmc.com/api/"
+
+var client = &http.Client{Timeout: 12 * time.Second}
+
+type obj map[string]any
+
+func get(ctx context.Context, u string) (any, error) {
+	req, e := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if e != nil {
+		return nil, e
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 TSE-Watchdog/0.1")
+	req.Header.Set("Accept", "application/json")
+	res, e := client.Do(req)
+	if e != nil {
+		return nil, e
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	d := json.NewDecoder(io.LimitReader(res.Body, 32<<20))
+	d.UseNumber()
+	var v any
+	e = d.Decode(&v)
+	return v, e
+}
+func field(m obj, keys ...string) any {
+	for _, k := range keys {
+		for a, v := range m {
+			if strings.EqualFold(a, k) {
+				return v
+			}
+		}
+	}
+	return nil
+}
+func str(m obj, keys ...string) string {
+	v := field(m, keys...)
+	switch x := v.(type) {
+	case string:
+		return x
+	case json.Number:
+		return x.String()
+	}
+	return ""
+}
+func num(m obj, keys ...string) float64 {
+	v := field(m, keys...)
+	switch x := v.(type) {
+	case json.Number:
+		f, _ := x.Float64()
+		return f
+	case float64:
+		return x
+	case string:
+		f, _ := strconv.ParseFloat(x, 64)
+		return f
+	}
+	return 0
+}
+func rows(v any, keys ...string) ([]obj, error) {
+	if m, ok := v.(map[string]any); ok {
+		v = field(m, keys...)
+	}
+	a, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("unrecognized provider envelope")
+	}
+	out := []obj{}
+	for _, x := range a {
+		if m, ok := x.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+func timestamp(m obj) time.Time {
+	date := str(m, "dEven", "finalLastDate")
+	h := str(m, "hEven", "lastHEven")
+	if len(date) != 8 || len(h) == 0 {
+		return time.Time{}
+	}
+	i, e := strconv.Atoi(h)
+	if e != nil {
+		return time.Time{}
+	}
+	t, e := time.ParseInLocation("20060102150405", fmt.Sprintf("%s%06d", date, i), tehran)
+	if e != nil {
+		return time.Time{}
+	}
+	return t
+}
+func expiry(m obj) time.Time {
+	d := str(m, "endDate", "endGregorianDate", "endDEven", "maturityDate", "expiryDate")
+	d = strings.ReplaceAll(strings.ReplaceAll(d, "-", ""), "/", "")
+	if len(d) != 8 || d < "20000101" || d > "21000101" {
+		return time.Time{}
+	}
+	t, err := time.ParseInLocation("20060102", d, tehran)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.Add(12*time.Hour + 30*time.Minute)
+}
+func stock(m obj) Quote {
+	q := Quote{Symbol: norm(str(m, "lVal18AFC", "symbol")), ID: str(m, "insCode"), Kind: "share", Source: "TSETMC", AsOf: timestamp(m), Last: num(m, "pl", "pDrCotVal"), Close: num(m, "pc", "pClosing"), Prev: num(m, "py", "priceYesterday"), Open: num(m, "pf", "priceFirst"), Low: num(m, "priceMin", "pmin"), High: num(m, "priceMax", "pmax"), Volume: num(m, "qTotTran5J", "tvol"), Turnover: num(m, "qTotCap", "tval"), Bid: num(m, "pMeDem", "pd"), Ask: num(m, "pMeOf", "po"), BidSize: num(m, "qTitMeDem", "qd"), AskSize: num(m, "qTitMeOf", "qo")}
+	q.Active = str(m, "cEtaval") == "A"
+	if b, ok := field(m, "bestLimits").([]any); ok {
+		for _, v := range b {
+			if x, ok := v.(map[string]any); ok && num(x, "number") == 1 {
+				q.Bid = num(x, "pMeDem")
+				q.Ask = num(x, "pMeOf")
+				q.BidSize = num(x, "qTitMeDem")
+				q.AskSize = num(x, "qTitMeOf")
+			}
+		}
+	}
+	return q
+}
+func parseStocks(v any) ([]Quote, error) {
+	rs, e := rows(v, "marketwatch", "marketWatch")
+	if e != nil {
+		return nil, e
+	}
+	out := []Quote{}
+	for _, m := range rs {
+		q := stock(m)
+		typ := str(m, "yVal")
+		if q.Symbol != "" && q.ID != "" && q.Last > 0 && (typ == "300" || typ == "305" || typ == "309" || typ == "307") {
+			out = append(out, q)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no recognized equity/ETF rows")
+	}
+	return out, nil
+}
+
+// Paired option rows: aliases are explicit, unknown fields fail closed. Live payload validation required.
+func parseOptions(v any) ([]Quote, error) {
+	rs, e := rows(v, "instrumentOptionMarketWatch", "instrumentOptionMarketWatchDto", "optionMarketWatch", "records")
+	if e != nil {
+		return nil, e
+	}
+	out := []Quote{}
+	for _, m := range rs {
+		for _, side := range []string{"call", "put"} {
+			p := "1"
+			prefix := "ض"
+			if side == "put" {
+				p = "2"
+				prefix = "ط"
+			}
+			q := Quote{Kind: side, Source: "TSETMC", Symbol: norm(str(m, side+"Ticker", "lVal18AFC"+p)), ID: str(m, side+"InstrumentCode", "insCode"+p), Underlying: norm(str(m, "underlyingTicker", "uaLVal18AFC", "lVal18AFCBase")), AsOf: timestamp(m), Expiry: expiry(m), Strike: num(m, "strikePrice", "strike"), Multiplier: num(m, "contractSize"), Last: num(m, side+"LastPrice", "pDrCotVal"+p), Close: num(m, side+"ClosingPrice", "pClosing"+p), Bid: num(m, side+"BidPrice", "pMeDem"+p), Ask: num(m, side+"AskPrice", "pMeOf"+p), BidSize: num(m, side+"BidVolume", "qTitMeDem"+p), AskSize: num(m, side+"AskVolume", "qTitMeOf"+p), Volume: num(m, side+"TradeVolume", "qTotTran5J"+p), Turnover: num(m, side+"TradeValue", "qTotCap"+p), OI: num(m, side+"OpenPositions", "openPosition"+p)}
+			q.Active = str(m, "cEtaval"+p) == "A"
+			if strings.HasPrefix(q.Symbol, prefix) && q.ID != "" && q.Underlying != "" && q.Strike > 0 && q.Multiplier > 0 && !q.Expiry.IsZero() {
+				out = append(out, q)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("unrecognized option schema or no valid contract terms; inspect probe output")
+	}
+	return out, nil
+}
+func normalized(v any) ([]Quote, error) {
+	b, e := json.Marshal(v)
+	if e != nil {
+		return nil, e
+	}
+	var x Snapshot
+	if e = json.Unmarshal(b, &x); e != nil {
+		return nil, e
+	}
+	if x.Demo {
+		return nil, fmt.Errorf("demo rejected")
+	}
+	for _, q := range x.Quotes {
+		if q.Source == "" || q.Symbol == "" || q.AsOf.IsZero() || (q.Kind != "share" && q.Kind != "put" && q.Kind != "call") {
+			return nil, fmt.Errorf("invalid normalized quote")
+		}
+	}
+	return x.Quotes, nil
+}
+func live(ctx context.Context, c Config) (Snapshot, []Quote) {
+	s := Snapshot{AsOf: time.Now()}
+	var secondary []Quote
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	tasks := []struct {
+		name, url string
+		parse     func(any) ([]Quote, error)
+	}{{"equities", marketURL(), parseStocks}, {"options", base + "Instrument/GetInstrumentOptionMarketWatch/0", parseOptions}}
+	if c.PrimaryURL != "" {
+		tasks = []struct {
+			name, url string
+			parse     func(any) ([]Quote, error)
+		}{{"primary", c.PrimaryURL, normalized}}
+	}
+	if c.SecondaryURL != "" {
+		tasks = append(tasks, struct {
+			name, url string
+			parse     func(any) ([]Quote, error)
+		}{"secondary", c.SecondaryURL, normalized})
+	}
+
+	for _, task := range tasks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, e := get(ctx, task.url)
+			var q []Quote
+			if e == nil {
+				q, e = task.parse(v)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if e != nil {
+				s.Notes = append(s.Notes, task.name+": "+e.Error())
+				return
+			}
+			if task.name == "secondary" {
+				secondary = q
+			} else {
+				s.Quotes = append(s.Quotes, q...)
+			}
+		}()
+	}
+	wg.Wait()
+	if c.SecondaryURL == "" {
+		s.Notes = append(s.Notes, "Independent source not configured; no verified entry.")
+	}
+	return s, secondary
+}
+func marketURL() string {
+	p := url.Values{"market": {"0"}, "withBestLimits": {"true"}, "showTraded": {"false"}, "hEven": {"0"}, "RefID": {"0"}}
+	for i := 0; i < 9; i++ {
+		p.Set(fmt.Sprintf("paperTypes[%d]", i), strconv.Itoa(i+1))
+	}
+	return base + "ClosingPrice/GetMarketWatch?" + p.Encode()
+}
+func probe(ctx context.Context) error {
+	for name, u := range map[string]string{"equities": marketURL(), "options": base + "Instrument/GetInstrumentOptionMarketWatch/0"} {
+		v, e := get(ctx, u)
+		if e != nil {
+			return e
+		}
+		b, e := json.MarshalIndent(v, "", "  ")
+		if e != nil {
+			return e
+		}
+		if e = os.WriteFile(name+"-raw.json", b, 0600); e != nil {
+			return e
+		}
+	}
+	return nil
+}

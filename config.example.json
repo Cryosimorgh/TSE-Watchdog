@@ -1,0 +1,11 @@
+{
+  "PollSeconds": 60,
+  "MaxAgeSeconds": 180,
+  "FeeRate": 0.003,
+  "PortfolioToman": 100000000,
+  "RiskFraction": 0.005,
+  "PrimaryURL": "",
+  "SecondaryURL": "",
+  "Holidays": [],
+  "Plans": []
+}
