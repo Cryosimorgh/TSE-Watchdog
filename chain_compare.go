@@ -21,12 +21,14 @@ type ChainRow struct {
 	SpotPrice, MoneyPct, RequiredMove float64
 	SpotAsOf time.Time
 	SpotSource, Moneyness, ScoreNote, ScoreClass string
+	Entry EntryQuote
 }
 
 type ChainFilters struct {
 	Underlying, Kind, Moneyness string
 	MinDays, MaxDays, MaxSpread, MinVolume, MinOI, MinScore float64
-	BookOnly, FreshOnly bool
+	BookOnly, FreshOnly, EntryOnly bool
+	EntryPolicy EntryPolicy
 }
 
 type ChainView struct {
@@ -42,7 +44,7 @@ type ChainView struct {
 }
 
 func chainFilters(q url.Values) ChainFilters {
-	f := ChainFilters{Underlying: norm(q.Get("underlying")), Kind: q.Get("kind"), Moneyness: q.Get("money"), MinDays: 14}
+	f := ChainFilters{Underlying: norm(q.Get("underlying")), Kind: q.Get("kind"), Moneyness: q.Get("money"), MinDays: 14, EntryPolicy: EntryPolicy{MovePct:5, ReturnPct:25, MarginPct:10}}
 	if f.Kind != "call" && f.Kind != "put" { f.Kind = "" }
 	switch f.Moneyness { case "not-otm", "itm", "atm", "otm": default: f.Moneyness = "" }
 	read := func(key string, target *float64, max float64) {
@@ -54,6 +56,11 @@ func chainFilters(q url.Values) ChainFilters {
 	read("min_volume", &f.MinVolume, 1e15)
 	read("min_oi", &f.MinOI, 1e15)
 	read("min_score", &f.MinScore, 5)
+	read("entry_move", &f.EntryPolicy.MovePct, 50)
+	read("entry_return", &f.EntryPolicy.ReturnPct, 500)
+	read("entry_margin", &f.EntryPolicy.MarginPct, 90)
+	read("entry_vol", &f.EntryPolicy.VolPct, 500)
+	f.EntryOnly=q.Get("entry_only")=="1"
 	f.BookOnly = q.Get("book") == "1"
 	f.FreshOnly = q.Get("fresh") == "1"
 	return f
@@ -130,6 +137,7 @@ func scoreChain(x *ChainRow, c Config) {
 func chainMatches(x ChainRow, f ChainFilters) bool {
 	if f.Kind!="" && x.Kind!=f.Kind || x.Days<f.MinDays || f.MaxDays>0 && x.Days>f.MaxDays || f.BookOnly && !x.HasBook || f.FreshOnly && !x.Fresh { return false }
 	if f.MaxSpread>0 && (!x.HasBook || x.Spread>f.MaxSpread) || f.MinVolume>0 && x.Volume<f.MinVolume || f.MinOI>0 && x.OI<f.MinOI || f.MinScore>0 && (!x.ScoreReady || x.BuyScore<f.MinScore) { return false }
+	if f.EntryOnly && (!x.Entry.Ready || !x.Entry.AtOrBelow) {return false}
 	if f.Moneyness!="" {
 		if !x.HasSpot { return false }
 		switch f.Moneyness {
@@ -165,6 +173,9 @@ func filteredChainView(d LedgerData, c Config, now time.Time, f ChainFilters) Ch
 		if a:=bySymbol[v.Underlying]; len(a)==1 && validPrice(a[0].Last) { u:=a[0];v.Spot=&u }
 	}
 	maxOI:=0.
+	volCache:=map[string]float64{}
+	var history *HistoryCache
+	if c.HistoryCacheDir!="" {history=&HistoryCache{Dir:c.HistoryCacheDir}}
 	for _,q:=range qs {
 		if (q.Kind!="call"&&q.Kind!="put") || q.Underlying=="" || !validPrice(q.Strike) || !validPrice(q.Multiplier) || !q.Expiry.After(now) { continue }
 		v.Universe++
@@ -175,13 +186,20 @@ func filteredChainView(d LedgerData, c Config, now time.Time, f ChainFilters) Ch
 		if u,ok:=chainSpot(q,byID,bySymbol);ok {
 			x.HasSpot=true;x.SpotPrice=u.Last;x.SpotAsOf=u.AsOf;x.SpotSource=u.Source
 			x.SpotSynchronized=!q.AsOf.IsZero()&&!u.AsOf.IsZero()&&math.Abs(q.AsOf.Sub(u.AsOf).Seconds())<=60
+			vol:=0.
+			if f.EntryPolicy.VolPct==0&&history!=nil&&c.ModelRate!=nil&&c.ModelYield!=nil {
+				var found bool
+				vol,found=volCache[u.ID]
+				if !found {vol=cachedEntryVol(history,u,c,now);volCache[u.ID]=vol}
+			}
+			x.Entry=entryPrice(q,u.Last,f.EntryPolicy,c.FeeRate,c.ModelRate,c.ModelYield,now,vol,"20-return cached underlying volatility",!x.Fresh||!x.SpotSynchronized||!fresh(u,now,c)||!u.Active)
 			if x.SpotSynchronized&&validPrice(q.Ask) {
 				x.HasPayoff=true;x.Intrinsic=intrinsic(q.Kind,u.Last,q.Strike);x.Extrinsic=q.Ask-x.Intrinsic
 				x.BreakEven=q.Strike+q.Ask
 				if q.Kind=="put" { x.BreakEven=q.Strike-q.Ask }
 				if x.Fresh { x.Model=modelFor(q,u,c,now) }
 			}
-		} else { v.UnknownSpot++ }
+		} else { v.UnknownSpot++;x.Entry=EntryQuote{Status:"Unavailable",Reason:"No matching underlying reference price.",Provisional:true} }
 		scoreChain(&x,c)
 		if !chainMatches(x,f) { continue }
 		maxOI=math.Max(maxOI,q.OI)
@@ -202,14 +220,19 @@ func filteredChainView(d LedgerData, c Config, now time.Time, f ChainFilters) Ch
 
 func writeChainCSV(w http.ResponseWriter,v ChainView) {
 	cw:=csvWriter(w,"watchdog-options.csv");defer cw.Flush()
-	cw.Write([]string{"demo","rank","ticker","underlying","type","buy_score_out_of_5","score_explanation","expiry","days","strike_irr","bid_irr","ask_irr","spread_pct","volume","open_interest","spot_reference_irr","moneyness","signed_moneyness_pct","required_move_to_estimated_break_even_pct","spot_time","spot_source","quote_time","source","fresh_active"})
+	cw.Write([]string{"demo","rank","ticker","underlying","type","buy_score_out_of_5","score_explanation","expiry","days","strike_irr","bid_irr","ask_irr","spread_pct","volume","open_interest","spot_reference_irr","moneyness","signed_moneyness_pct","required_move_to_estimated_break_even_pct","spot_time","spot_source","quote_time","source","fresh_active","buy_around_irr","maximum_buy_irr","ask_reduction_pct","scenario_spot_irr","scenario_cap_irr","independent_model_value_irr","model_cap_irr","entry_method","entry_status","entry_provisional","entry_reason"})
 	for i,x:=range v.Rows {
 		score,sp,spot,money,req,st:="","","","","",""
 		if x.ScoreReady { score=fcsv(x.BuyScore) }
 		if x.HasBook { sp=fcsv(x.Spread) }
 		if x.HasSpot { spot=fcsv(x.SpotPrice);money=fcsv(x.MoneyPct);if x.ScoreReady { req=fcsv(x.RequiredMove) };if !x.SpotAsOf.IsZero(){ st=x.SpotAsOf.Format(time.RFC3339) } }
 		qt:="";if !x.AsOf.IsZero(){qt=x.AsOf.Format(time.RFC3339)}
-		cw.Write([]string{strconv.FormatBool(v.Demo),strconv.Itoa(i+1),safeCSV(x.Symbol),safeCSV(x.Underlying),x.Kind,score,x.ScoreNote,x.Expiry.In(tehran).Format("2006-01-02"),fcsv(x.Days),fcsv(x.Strike),fcsv(x.Bid),fcsv(x.Ask),sp,fcsv(x.Volume),fcsv(x.OI),spot,x.Moneyness,money,req,st,safeCSV(x.SpotSource),qt,safeCSV(x.Source),strconv.FormatBool(x.Fresh)})
+		pref,cap,gap,target,scenario,mv,mc:="","","","","","",""
+		if x.Entry.Ready {cap=fcsv(x.Entry.Ceiling);target=fcsv(x.Entry.TargetSpot);scenario=fcsv(x.Entry.ScenarioCap)}
+		if x.Entry.HasPreferred {pref=fcsv(x.Entry.Preferred)}
+		if x.Entry.HasGap {gap=fcsv(x.Entry.AskReduction)}
+		if x.Entry.HasModel {mv=fcsv(x.Entry.ModelValue);mc=fcsv(x.Entry.ModelCap)}
+		cw.Write([]string{strconv.FormatBool(v.Demo),strconv.Itoa(i+1),safeCSV(x.Symbol),safeCSV(x.Underlying),x.Kind,score,x.ScoreNote,x.Expiry.In(tehran).Format("2006-01-02"),fcsv(x.Days),fcsv(x.Strike),fcsv(x.Bid),fcsv(x.Ask),sp,fcsv(x.Volume),fcsv(x.OI),spot,x.Moneyness,money,req,st,safeCSV(x.SpotSource),qt,safeCSV(x.Source),strconv.FormatBool(x.Fresh),pref,cap,gap,target,scenario,mv,mc,x.Entry.Method,x.Entry.Status,strconv.FormatBool(x.Entry.Provisional),x.Entry.Reason})
 	}
 }
 

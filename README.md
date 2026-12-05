@@ -2,6 +2,9 @@
 
 ### Market-wide options ranking
 
+**Conditional entry pricing:** the scanner includes Buy around, Max buy, Ask reduction and Entry assessment columns. Defaults are a 5% favorable underlying move at expiry, 25% required net return and 10% independent model haircut; all are adjustable assumptions, not forecasts. The scenario cap is fee-adjusted terminal intrinsic payoff divided by the desired gross return factor. Optional European BSM cap uses explicit or cached underlying historical volatility with configured ModelRate/ModelYield; contract IV inferred from the quote is not used to value the same quote. Recorded references are provisional. Buy around uses a bid-side limit constrained by the cap, not a guaranteed fill. Filters, CSV and ceiling-alert shortcuts are included.
+
+
 Open `/options` to evaluate every recorded unexpired call and put before filtering. Default: all underlyings, minimum 14 calendar days to expiry, buy-quality score descending. Filter by call/put, moneyness, days, spread, volume, open interest, score, available two-sided book and fresh active quotes. Export the same filtered rows to CSV. The score is a transparent 0–5 contract-quality heuristic (spread 1.25, depth/activity 1, expiry 1, moneyness 1, estimated break-even distance 0.75), not a directional prediction or win probability. Unknown spot factors earn no points, and moneyness filters reject unknown spots. Undated or unsynchronized spot references are explicitly provisional; execution gates remain unchanged. The scanner covers the stored catalog, not contracts absent from the provider/catalog. Save the filter URL as a bookmark for reuse.
 
 
