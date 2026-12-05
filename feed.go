@@ -119,17 +119,59 @@ func expiry(m obj) time.Time {
 	}
 	return t.Add(12*time.Hour + 30*time.Minute)
 }
+// MarketWatch exposes compact quote fields alongside zero-valued long-form
+// placeholders. Prefer a present compact field (including a genuine zero).
+// Never interpret compact pc (price change) as an absolute closing price.
+func compactNumber(m obj, key string, fallback ...string) float64 {
+	if field(m, key) != nil {
+		return num(m, key)
+	}
+	return num(m, fallback...)
+}
+
 func stock(m obj) Quote {
-	q := Quote{Symbol: norm(str(m, "lVal18AFC", "lva", "symbol")), ID: str(m, "insCode"), Kind: "share", Source: "TSETMC", AsOf: timestamp(m), Last: num(m, "pl", "pDrCotVal"), Close: num(m, "pc", "pClosing"), Prev: num(m, "py", "priceYesterday"), Open: num(m, "pf", "priceFirst"), Low: num(m, "priceMin", "pmn", "pmin"), High: num(m, "priceMax", "pmx", "pmax"), Volume: num(m, "qTotTran5J", "tvol"), Turnover: num(m, "qTotCap", "tval"), Bid: num(m, "pMeDem", "pd"), Ask: num(m, "pMeOf", "po"), BidSize: num(m, "qTitMeDem", "qd"), AskSize: num(m, "qTitMeOf", "qo")}
+	compact := field(m, "pdv") != nil || field(m, "pcl") != nil
+	q := Quote{
+		Symbol: norm(str(m, "lVal18AFC", "lva", "symbol")),
+		ID: str(m, "insCode"), Kind: "share", Source: "TSETMC",
+		AsOf: timestamp(m),
+		Last: num(m, "pl", "pDrCotVal"), Close: num(m, "pClosing", "pc"),
+		Prev: num(m, "py", "priceYesterday"), Open: num(m, "pf", "priceFirst"),
+		Low: num(m, "priceMin", "pmn", "pmin"), High: num(m, "priceMax", "pmx", "pmax"),
+		Volume: num(m, "qTotTran5J", "tvol"), Turnover: num(m, "qTotCap", "tval"),
+		Bid: num(m, "pMeDem", "pd"), Ask: num(m, "pMeOf", "po"),
+		BidSize: num(m, "qTitMeDem", "qd"), AskSize: num(m, "qTitMeOf", "qo"),
+	}
+	if compact {
+		q.Last = compactNumber(m, "pdv", "pDrCotVal", "pl")
+		q.Close = compactNumber(m, "pcl", "pClosing")
+		q.Low = compactNumber(m, "pmn", "priceMin", "pmin")
+		q.High = compactNumber(m, "pmx", "priceMax", "pmax")
+		q.Volume = compactNumber(m, "qtj", "qTotTran5J", "tvol")
+		q.Turnover = compactNumber(m, "qtc", "qTotCap", "tval")
+		q.Bid = compactNumber(m, "pmd", "pMeDem", "pd")
+		q.Ask = compactNumber(m, "pmo", "pMeOf", "po")
+		q.BidSize = compactNumber(m, "qmd", "qTitMeDem", "qd")
+		q.AskSize = compactNumber(m, "qmo", "qTitMeOf", "qo")
+	}
 	q.Active = str(m, "cEtaval") == "A"
-	if b, ok := field(m, "bestLimits", "blDs").([]any); ok {
-		for _, v := range b {
-			if x, ok := v.(map[string]any); ok && num(x, "number") == 1 {
-				q.Bid = num(x, "pMeDem")
-				q.Ask = num(x, "pMeOf")
-				q.BidSize = num(x, "qTitMeDem")
-				q.AskSize = num(x, "qTitMeOf")
+	// Compact and long-form order books use different level and depth names.
+	// Prefer the compact envelope when present; a zero depth is meaningful.
+	book := field(m, "blDs")
+	if book == nil {
+		book = field(m, "bestLimits")
+	}
+	if levels, ok := book.([]any); ok {
+		for _, v := range levels {
+			x, ok := v.(map[string]any)
+			if !ok || compactNumber(x, "n", "number") != 1 {
+				continue
 			}
+			q.Bid = compactNumber(x, "pmd", "pMeDem")
+			q.Ask = compactNumber(x, "pmo", "pMeOf")
+			q.BidSize = compactNumber(x, "qmd", "qTitMeDem")
+			q.AskSize = compactNumber(x, "qmo", "qTitMeOf")
+			break
 		}
 	}
 	return q
