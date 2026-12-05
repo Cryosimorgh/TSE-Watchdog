@@ -385,6 +385,7 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 	mux.HandleFunc("/live", func(w http.ResponseWriter, r *http.Request) { render(w, "dashboard.html", a.report()) })
 	mux.HandleFunc("/api/fragment", func(w http.ResponseWriter, r *http.Request) { render(w, "live", a.report()) })
 	mux.HandleFunc("/export/live.csv", func(w http.ResponseWriter, r *http.Request) { reportCSV(w, a.report()) })
+	mux.HandleFunc("/export/recorded-market.csv", func(w http.ResponseWriter, r *http.Request) { recordedCSV(w,a.report().Recorded) })
 	if a.alerts != nil {
 		mux.HandleFunc("/alerts", a.alerts.handler)
 		mux.HandleFunc("/api/alerts", a.alerts.api)

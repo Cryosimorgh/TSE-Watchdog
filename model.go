@@ -66,6 +66,7 @@ type Report struct {
 	Demo         bool
 	Notes        []string
 	Rows, Liquid []Row
+	Recorded RecordedMarket
 }
 
 func norm(s string) string {
@@ -212,7 +213,7 @@ func calculate(q, u Quote, p Plan, now time.Time, c Config, verified, confirmed 
 	return r
 }
 func build(s Snapshot, secondary []Quote, prev []Quote, c Config, now time.Time) Report {
-	r := Report{At: now.In(tehran), Demo: s.Demo, Notes: s.Notes}
+	r := Report{At: now.In(tehran), Demo: s.Demo, Notes: s.Notes, Recorded: recordedMarket(s,c,now)}
 	stocks := map[string]Quote{}
 	history := map[string]Quote{}
 	plans := map[string]Plan{}
