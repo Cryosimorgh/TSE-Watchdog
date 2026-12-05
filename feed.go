@@ -120,9 +120,9 @@ func expiry(m obj) time.Time {
 	return t.Add(12*time.Hour + 30*time.Minute)
 }
 func stock(m obj) Quote {
-	q := Quote{Symbol: norm(str(m, "lVal18AFC", "symbol")), ID: str(m, "insCode"), Kind: "share", Source: "TSETMC", AsOf: timestamp(m), Last: num(m, "pl", "pDrCotVal"), Close: num(m, "pc", "pClosing"), Prev: num(m, "py", "priceYesterday"), Open: num(m, "pf", "priceFirst"), Low: num(m, "priceMin", "pmin"), High: num(m, "priceMax", "pmax"), Volume: num(m, "qTotTran5J", "tvol"), Turnover: num(m, "qTotCap", "tval"), Bid: num(m, "pMeDem", "pd"), Ask: num(m, "pMeOf", "po"), BidSize: num(m, "qTitMeDem", "qd"), AskSize: num(m, "qTitMeOf", "qo")}
+	q := Quote{Symbol: norm(str(m, "lVal18AFC", "lva", "symbol")), ID: str(m, "insCode"), Kind: "share", Source: "TSETMC", AsOf: timestamp(m), Last: num(m, "pl", "pDrCotVal"), Close: num(m, "pc", "pClosing"), Prev: num(m, "py", "priceYesterday"), Open: num(m, "pf", "priceFirst"), Low: num(m, "priceMin", "pmn", "pmin"), High: num(m, "priceMax", "pmx", "pmax"), Volume: num(m, "qTotTran5J", "tvol"), Turnover: num(m, "qTotCap", "tval"), Bid: num(m, "pMeDem", "pd"), Ask: num(m, "pMeOf", "po"), BidSize: num(m, "qTitMeDem", "qd"), AskSize: num(m, "qTitMeOf", "qo")}
 	q.Active = str(m, "cEtaval") == "A"
-	if b, ok := field(m, "bestLimits").([]any); ok {
+	if b, ok := field(m, "bestLimits", "blDs").([]any); ok {
 		for _, v := range b {
 			if x, ok := v.(map[string]any); ok && num(x, "number") == 1 {
 				q.Bid = num(x, "pMeDem")
@@ -140,15 +140,25 @@ func parseStocks(v any) ([]Quote, error) {
 		return nil, e
 	}
 	out := []Quote{}
+	var noSymbol, badID, noLast, wrongType int
 	for _, m := range rs {
 		q := stock(m)
-		typ := str(m, "yVal")
-		if q.Symbol != "" && validCode(q.ID) && q.Last > 0 && (typ == "300" || typ == "303" || typ == "305" || typ == "309" || typ == "307" || typ == "306") && !optionTicker(q.Symbol) {
+		typ := strings.TrimSpace(str(m, "yVal"))
+		switch {
+		case q.Symbol == "":
+			noSymbol++
+		case !validCode(q.ID):
+			badID++
+		case !(typ == "300" || typ == "303" || typ == "305" || typ == "309" || typ == "307" || typ == "306") || optionTicker(q.Symbol):
+			wrongType++
+		case q.Last <= 0:
+			noLast++
+		default:
 			out = append(out, q)
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no recognized equity/ETF rows (provider returned %d rows; check yVal and field mappings)", len(rs))
+		return nil, fmt.Errorf("no recognized equity/ETF rows (%d returned; missing symbol=%d, invalid ID=%d, excluded type=%d, missing/zero last=%d); run -mode probe", len(rs), noSymbol, badID, wrongType, noLast)
 	}
 	return out, nil
 }
@@ -276,6 +286,27 @@ func live(ctx context.Context, c Config) (Snapshot, []Quote) {
 				}
 			}
 		}
+	}
+	for _, group := range []string{"equities", "options"} {
+		var total, undated, stale, active, book int
+		for _, q := range s.Quotes {
+			if (q.Kind == "share") != (group == "equities") {
+				continue
+			}
+			total++
+			if q.AsOf.IsZero() {
+				undated++
+			} else if !fresh(q, s.AsOf, c) {
+				stale++
+			}
+			if q.Active {
+				active++
+			}
+			if q.Bid > 0 && q.Ask > q.Bid && q.BidSize > 0 && q.AskSize > 0 {
+				book++
+			}
+		}
+		s.Notes = append(s.Notes, fmt.Sprintf("%s quote health: %d total, %d undated, %d stale/future, %d explicitly active, %d two-sided books. Browse /research or /options for unverified data.", group, total, undated, stale, active, book))
 	}
 	if c.SecondaryURL == "" {
 		s.Notes = append(s.Notes, "Independent source not configured; no verified entry.")
