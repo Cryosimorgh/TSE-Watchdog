@@ -38,7 +38,8 @@ func demo(now time.Time) Snapshot {
 }
 func load(path string) (Config, error) {
 	c := defaults()
-	c.Plans = nil // historical manual plans only used in demo unless explicitly configured
+	c.Plans = nil           // historical manual plans only used in demo unless explicitly configured
+	c.RequireLineage = true // explicit lineage declarations required in real configuration
 	b, e := os.ReadFile(path)
 	if e != nil {
 		if os.IsNotExist(e) {
@@ -49,6 +50,13 @@ func load(path string) (Config, error) {
 	e = json.Unmarshal(b, &c)
 	if c.PollSeconds < 30 || c.MaxAgeSeconds < 10 || c.FeeRate < 0 || c.FeeRate >= .1 || c.PortfolioToman <= 0 || c.RiskFraction <= 0 || c.RiskFraction > .01 {
 		return c, fmt.Errorf("invalid config: poll >=30s, risk <=1%%, positive portfolio and valid fee")
+	}
+	if e == nil {
+		c.RequireLineage = true
+		e = validateCalendar(c)
+		if c.HistoryBatch < 0 || c.HistoryBatch > 16 || c.HistoryBatch > 0 && c.HistoryCacheDir == "" {
+			e = fmt.Errorf("HistoryBatch 0–16 requires HistoryCacheDir when enabled")
+		}
 	}
 	return c, e
 }
@@ -88,6 +96,11 @@ func printReport(r Report) {
 }
 
 type App struct {
+	history    *HistoryCache
+	configPath string
+	alerts     *AlertStore
+	ledger     *Ledger
+
 	mu sync.RWMutex
 	r  Report
 }
@@ -116,12 +129,35 @@ func telegram(ctx context.Context, message string) error {
 	return nil
 }
 func main() {
-	mode := flag.String("mode", "once", "once | watch | serve | probe")
+	mode := flag.String("mode", "once", "once | watch | serve | probe | compact | verify-release")
+	retention := flag.Int("retain-days", 365, "compact mode: keep this many days; stop every other process first")
 	demoMode := flag.Bool("demo", false, "synthetic offline example")
 	cfg := flag.String("config", "config.json", "config file")
 	db := flag.String("db", defaultDB, "history database ("+storageName+")")
 	addr := flag.String("listen", "127.0.0.1:8080", "web listen address")
+	manifest := flag.String("manifest", "", "verify-release: signed JSON manifest")
+	signature := flag.String("signature", "", "verify-release: base64 signature file")
+	pubkey := flag.String("pubkey", "", "verify-release: trusted base64 Ed25519 public key file")
+	artifact := flag.String("artifact", "", "verify-release: artifact file")
 	flag.Parse()
+	if *mode == "verify-release" {
+		if e := verifyRelease(*manifest, *signature, *pubkey, *artifact); e != nil {
+			log.Fatal(e)
+		}
+		fmt.Println("Signed manifest and artifact digest verified. No files installed.")
+		return
+	}
+	if *mode == "compact" {
+		if *demoMode {
+			log.Fatal("compact acts on the full archive; omit demo flag")
+		}
+		msg, e := maintainArchive(*db, *retention, time.Now())
+		if e != nil {
+			log.Fatal(e)
+		}
+		fmt.Println(msg)
+		return
+	}
 	c, e := load(*cfg)
 	if e != nil {
 		log.Fatal(e)
@@ -145,7 +181,26 @@ func main() {
 		log.Fatal(e)
 	}
 	defer store.close()
-	a := &App{}
+	alertPath := *db + ".alerts.json"
+	if *demoMode {
+		alertPath += ".demo"
+	}
+	alerts, e := openAlerts(alertPath, *demoMode)
+	if e != nil {
+		log.Fatal(e)
+	}
+	ledgerPath := *db + ".intelligence.json"
+	if *demoMode {
+		ledgerPath += ".demo"
+	}
+	ledger, e := openLedger(ledgerPath, *demoMode)
+	if e != nil {
+		log.Fatal(e)
+	}
+	a := &App{alerts: alerts, configPath: *cfg, ledger: ledger}
+	if !*demoMode && c.HistoryCacheDir != "" {
+		a.history = &HistoryCache{Dir: c.HistoryCacheDir}
+	}
 	notified := map[string]bool{}
 	demoSaved := false
 	scan := func() {
@@ -157,6 +212,7 @@ func main() {
 			s = demo(now)
 		} else if session(now, c) {
 			s, secondary = live(ctx, c)
+			now = time.Now()
 		} else {
 			s = Snapshot{AsOf: now, Notes: []string{"Outside configured Tehran session; no live entry."}}
 		}
@@ -176,6 +232,35 @@ func main() {
 		a.r = r
 		a.mu.Unlock()
 		printReport(r)
+		if *demoMode {
+			if e := ledger.captureBrowse(researchDemoBoard(), c, time.Now()); e != nil {
+				log.Print("catalog: ", e)
+			}
+		} else if e := ledger.observe(s, secondary, r, c, now); e != nil {
+			log.Print("ledger: ", e)
+		}
+		if !*demoMode {
+			if e := ledger.reminders(now); e != nil {
+				log.Print("reminders: ", e)
+			} else if e := ledger.deliverReminders(ctx); e != nil {
+				log.Print("reminders: ", e)
+			}
+			if e := ledger.recordIV(s, secondary, c, now); e != nil {
+				log.Print("iv archive: ", e)
+			}
+			if e := ledger.paperObserve(s, secondary, c, now); e != nil {
+				log.Print("paper: ", e)
+			}
+		}
+		alertSnapshot := alerts.withFallback(ctx, s, time.Now(), c)
+		if e := alerts.check(alertSnapshot, time.Now(), c); e != nil {
+			log.Print("alert save: ", e)
+		}
+		if !r.Demo && session(now, c) {
+			if e := alerts.deliver(ctx); e != nil {
+				log.Print(e)
+			}
+		}
 		if !r.Demo && session(now, c) {
 			for _, x := range r.Rows {
 				if x.Verified && x.Reason == "price checks pass; manual news, fees, trading permission and execution review required" {
@@ -206,6 +291,9 @@ func main() {
 			}
 		}()
 		defer srv.Close()
+	}
+	if a.history != nil && c.HistoryBatch > 0 {
+		go collectHistory(ctx, ledger, c, a.history)
 	}
 	ticker := time.NewTicker(time.Duration(c.PollSeconds) * time.Second)
 	defer ticker.Stop()

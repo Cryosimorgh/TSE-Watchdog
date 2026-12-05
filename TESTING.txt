@@ -1,4 +1,4 @@
-v0.3.1: Go portable tests and vet PASS; Windows amd64 portable cross-build PASS on local source package. New fixture tests cover empty local history, closed market, exact symbol lookup, daily records/chart, missing date, cached fallback timestamps, and no signal-archive writes. Live TSETMC DNS resolution failed; native Windows and real provider payloads remain untested.
+v0.3.1: Go portable tests and vet PASS; Windows amd64 portable cross-build PASS. New fixture tests cover empty local history, closed market, exact symbol lookup, daily records/chart, missing date, cached fallback timestamps, and no signal-archive writes. Live TSETMC DNS resolution failed; native Windows and real provider payloads remain untested.
 
 v0.3 release validation
 - gofmt: applied.

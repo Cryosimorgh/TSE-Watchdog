@@ -1,0 +1,9 @@
+Local v0.4 validation (Go 1.23.2, Linux amd64)
+- go test -tags portable -race ./...: PASS, including prior regression suite and new option schema, legacy board, closed-market fallback, technical regime lookahead, forecast samples, replay, BSM repricing, RSS/CODAL parsing, demo research and news routes, completed-session checks.
+- go vet -tags portable ./...: PASS.
+- node --check web/research.js and web/ui.js: PASS.
+- Portable CGO-free Linux amd64 and Windows amd64 builds: PASS.
+- Linux demo server HTTP GET /research, /research?symbol=فملی, /news: PASS.
+- Chromium headless screenshot: timed out; no full browser end-to-end verification.
+- Native Windows runtime: not tested. Default SQLite build: external Go modules unavailable.
+- Real TSETMC and GitHub DNS failed in this container; real market, RSS, CODAL and LLM responses not certified. No API key used. No verified trading performance or live entry signals claimed.

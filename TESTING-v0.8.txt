@@ -1,0 +1,17 @@
+TSE Watchdog v0.8 validation
+go version go1.23.2 linux/amd64
+--- portable regression tests
+ok  	tse-watchdog	0.136s
+--- race detection
+ok  	tse-watchdog	1.494s
+--- static analysis
+--- JS syntax
+PASS
+--- Linux amd64 portable
+--- Windows amd64 portable
+/tmp/wd08-build/watchdog-linux-amd64:       ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=qNo89vsX6KFW8tC0GBPJ/KpJO5qhNKIfrPfXEnlk9/Kutl1klq39UGKMX_rVoz/kJUMvMmLeYTmhxlzVk8d, with debug_info, not stripped
+/tmp/wd08-build/watchdog-windows-amd64.exe: PE32+ executable for MS Windows 6.01 (console), x86-64, 15 sections
+--- Compiled Linux demo HTTP smoke tests
+PASS: /research, selected ticker advanced research, /lab, /lab?format=csv, /paper, /portfolio, /options, /news, /settings, /alerts returned HTTP 200 with complete HTML or CSV and no template escaping sentinel. Synthetic demo only.
+--- Limitations
+Native Windows execution, SQLite build, real provider access, real Telegram/LLM calls, browser interactions in this release, official feed certification and GitHub CI have not been validated. No calibrated live-trade probabilities or production release signature.

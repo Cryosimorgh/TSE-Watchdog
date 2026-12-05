@@ -170,6 +170,35 @@ func quoteTime(t time.Time) string {
 }
 
 var uiFuncs = template.FuncMap{
+	"workspacejson": func(v any) string {
+		b, e := json.Marshal(v)
+		if e != nil {
+			return "null"
+		}
+		return string(b)
+	},
+	"alertlink": alertLink,
+	"toman":     func(v float64) string { return fmtNum(v / 10) },
+	"dateinput": func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return scanDay(t)
+	},
+	"pctref": pctChange,
+	"rsiClass": func(v float64) string {
+		if v >= 70 || v <= 30 {
+			return "warn"
+		}
+		return "neutral"
+	},
+	"rvolClass": func(v float64) string {
+		if v >= 1.5 {
+			return "info"
+		}
+		return "neutral"
+	},
+
 	"tip": func(s string) Tip { return tips[s] }, "num": fmtNum, "opt": optional, "pct": func(v float64) string { return fmt.Sprintf("%+.1f%%", v) }, "gap": moveText, "gapclass": gapClass, "move": move, "sign": func(v float64) string {
 		if v > 0 {
 			return "good"
@@ -347,9 +376,23 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 			http.NotFound(w, r)
 			return
 		}
+		if !demo && !session(time.Now(), c) {
+			http.Redirect(w, r, "/research", http.StatusSeeOther)
+			return
+		}
 		render(w, "dashboard.html", a.report())
 	})
+	mux.HandleFunc("/live", func(w http.ResponseWriter, r *http.Request) { render(w, "dashboard.html", a.report()) })
 	mux.HandleFunc("/api/fragment", func(w http.ResponseWriter, r *http.Request) { render(w, "live", a.report()) })
+	mux.HandleFunc("/export/live.csv", func(w http.ResponseWriter, r *http.Request) { reportCSV(w, a.report()) })
+	if a.alerts != nil {
+		mux.HandleFunc("/alerts", a.alerts.handler)
+		mux.HandleFunc("/api/alerts", a.alerts.api)
+	} else {
+		disabled := &AlertStore{demo: true, token: randomToken()}
+		mux.HandleFunc("/alerts", disabled.handler)
+		mux.HandleFunc("/api/alerts", disabled.api)
+	}
 	mux.HandleFunc("/api/report", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -363,11 +406,28 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 		}
 		render(w, "browse.html", v)
 	}
+	var labBrowser *marketBrowser
 	if demo {
-		mux.HandleFunc("/browse", browse)
+		mux.HandleFunc("/browse", browse) // compatibility with prior demo archive links
+		b := demoBrowser()
+		b.ledger = a.ledger
+		labBrowser = b
+		mux.HandleFunc("/research", latestHandler(b, store, c))
 	} else {
-		mux.HandleFunc("/browse", latestHandler(&marketBrowser{load: live, fetch: get}, store, c))
+		labBrowser = &marketBrowser{load: live, fetch: get, ledger: a.ledger, disk: a.history}
+		h := latestHandler(labBrowser, store, c)
+		mux.HandleFunc("/browse", h)
+		mux.HandleFunc("/research", h)
 	}
 	mux.HandleFunc("/history", browse)
+	news := &newsService{demo: demo, config: c}
+	mux.HandleFunc("/news", news.handler)
+	workspaceRoutes(mux, c)
+	if a.ledger != nil && a.ledger.path != "" {
+		mux.HandleFunc("/api/workspace/sync", workspaceSync(a.ledger.path+".workspace.json"))
+	}
+	intelligenceRoutes(mux, a.ledger, c)
+	labRoutes(mux, labBrowser, store, a.ledger, c)
+	mux.HandleFunc("/api/settings/config", configHandler(a.configPath, demo))
 	return mux
 }

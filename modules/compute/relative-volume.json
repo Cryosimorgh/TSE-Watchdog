@@ -1,0 +1,1 @@
+{"api":1,"id":"volume-ratio-20","version":"1.0.0","title":"Volume relative to preceding 20 observations","operator":"volume_ratio","window":20,"threshold":0}

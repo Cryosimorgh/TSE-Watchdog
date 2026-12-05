@@ -1,0 +1,1 @@
+'use strict';(()=>{const s=document.getElementById('replay-date');if(s){s.selectedIndex=s.selectedIndex<0?Math.max(0,s.options.length-1):s.selectedIndex;for(const [id,d]of [['replay-prev',-1],['replay-next',1]])document.getElementById(id)?.addEventListener('click',()=>{s.selectedIndex=Math.min(s.options.length-1,Math.max(0,s.selectedIndex+d));s.form.requestSubmit();});}})();

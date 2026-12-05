@@ -1,0 +1,22 @@
+TSE Watchdog v0.7 local validation
+go version go1.23.2 linux/amd64
+--- portable tests
+ok  	tse-watchdog	0.102s
+--- race tests
+ok  	tse-watchdog	1.452s
+--- vet
+--- JS syntax
+--- Linux build
+--- Windows cross-build
+/mnt/data/wd07-build/watchdog-linux-amd64:       ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=y4kx4rYJM3iItC61wLWH/nInJJpHXlsy1oYp7BBEG/AbQuSr06wkDfQusstOHx/cEdnUSM929Kq4suyMikD, with debug_info, not stripped
+/mnt/data/wd07-build/watchdog-windows-amd64.exe: PE32+ executable for MS Windows 6.01 (console), x86-64, 15 sections
+--- limitations: provider payloads, actual Windows execution, SQLite driver, remote notifications, browser end-to-end interactions, GitHub CI, and calibrated probabilities not validated. No live signals tested.
+HTTP 200 /overview
+HTTP 200 /options
+HTTP 200 /portfolio
+HTTP 200 /signals
+HTTP 200 /options-lab
+HTTP 200 /research
+HTTP 200 /research?symbol=%D9%81%D9%85%D9%84%DB%8C&view=advanced
+HTTP 200 /news
+HTTP 200 /settings

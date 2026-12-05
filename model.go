@@ -11,7 +11,7 @@ import (
 var tehran, _ = time.LoadLocation("Asia/Tehran")
 
 type Quote struct {
-	Symbol, Underlying, Kind, ID, Source                                                                                 string
+	Symbol, Underlying, Kind, ID, Source, UnderlyingID                                                                   string
 	AsOf                                                                                                                 time.Time
 	Expiry                                                                                                               time.Time
 	Last, Close, Prev, Open, Low, High, Bid, Ask, BidSize, AskSize, Volume, Turnover, OI, Strike, Multiplier, BuyerPower float64
@@ -24,15 +24,32 @@ type Snapshot struct {
 	Demo   bool
 }
 type Config struct {
-	PollSeconds    int
-	MaxAgeSeconds  int
-	FeeRate        float64
-	PortfolioToman float64
-	RiskFraction   float64
-	PrimaryURL     string
-	SecondaryURL   string
-	Holidays       []string
-	Plans          []Plan
+	FundamentalHistory                         []FundamentalRecord
+	HistoryCacheDir                            string
+	HistoryBatch                               int
+	SourceLineage                              map[string]string
+	RequireLineage                             bool
+	ModuleDir                                  string
+	ScoutLimit, OptionScoutLimit, ScoutWorkers int
+	PollSeconds                                int
+	MaxAgeSeconds                              int
+	FeeRate                                    float64
+	PortfolioToman                             float64
+	RiskFraction                               float64
+	PrimaryURL                                 string
+	SecondaryURL                               string
+	Holidays                                   []string
+	SessionOverrides                           []SessionOverride
+	SectorMap                                  map[string]string
+	CorporateActions                           []CorporateAction
+	CalendarEvents                             []CalendarEvent
+	Plans                                      []Plan
+	ScoutSymbols                               []string
+	NewsFeeds                                  []string
+	MacroURL                                   string
+	LLMModel                                   string
+	LLMURL                                     string
+	ModelRate, ModelYield                      *float64
 }
 type Plan struct {
 	Symbol                                                              string
@@ -55,18 +72,10 @@ func norm(s string) string {
 	return strings.TrimSpace(strings.NewReplacer("ي", "ی", "ك", "ک", "\u200c", "").Replace(s))
 }
 func session(t time.Time, c Config) bool {
+	lo, hi, open := sessionBounds(t, c)
 	l := t.In(tehran)
-	d := l.Weekday()
-	if d == time.Thursday || d == time.Friday {
-		return false
-	}
-	for _, h := range c.Holidays {
-		if h == l.Format("2006-01-02") {
-			return false
-		}
-	}
 	m := l.Hour()*60 + l.Minute()
-	return m >= 540 && m < 750
+	return open && m >= lo && m < hi
 }
 func fresh(q Quote, now time.Time, c Config) bool {
 	age := now.Sub(q.AsOf)
@@ -90,7 +99,10 @@ func spread(q Quote) float64 {
 func same(a, b float64) bool { return a > 0 && b > 0 && math.Abs(a-b)/math.Max(a, b) <= .01 }
 func corroborate(q Quote, others []Quote, now time.Time, c Config) bool {
 	for _, x := range others {
-		if norm(x.Symbol) == norm(q.Symbol) && x.Source != "" && x.Source != q.Source && x.Active && fresh(x, now, c) && same(q.Last, x.Last) && same(q.Ask, x.Ask) && same(q.Bid, x.Bid) && x.BidSize > 0 && x.AskSize > 0 && math.Abs(q.AsOf.Sub(x.AsOf).Seconds()) <= 60 && q.Kind == x.Kind && q.Strike == x.Strike && q.Multiplier == x.Multiplier && q.Expiry.Equal(x.Expiry) && norm(q.Underlying) == norm(x.Underlying) {
+		if c.RequireLineage && (c.SourceLineage[q.Source] == "" || c.SourceLineage[x.Source] == "" || c.SourceLineage[q.Source] == c.SourceLineage[x.Source]) {
+			continue
+		}
+		if spread(q) >= 0 && spread(q) <= 5 && spread(x) >= 0 && spread(x) <= 5 && norm(x.Symbol) == norm(q.Symbol) && (q.ID == "" || x.ID == "" || q.ID == x.ID) && x.Source != "" && x.Source != q.Source && x.Active && fresh(x, now, c) && same(q.Last, x.Last) && same(q.Ask, x.Ask) && same(q.Bid, x.Bid) && x.BidSize > 0 && x.AskSize > 0 && math.Abs(q.AsOf.Sub(x.AsOf).Seconds()) <= 60 && q.Kind == x.Kind && q.Strike == x.Strike && q.Multiplier == x.Multiplier && q.Expiry.Equal(x.Expiry) && norm(q.Underlying) == norm(x.Underlying) {
 			return true
 		}
 	}

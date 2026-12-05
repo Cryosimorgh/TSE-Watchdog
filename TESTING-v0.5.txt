@@ -1,0 +1,7 @@
+Go 1.23.2 / Linux amd64, portable (CGO-free) build:
+- All existing and added regression tests, including race detector: PASS.
+- go vet and JavaScript syntax: PASS.
+- Historical scenario computation, ordering, insufficient data, CSV injection protection, alert persistence and one-shot deduplication, closed/stale/demo guards, HTTP form validation, direct quote fixture and rejection of undated book: PASS.
+- Simple/advanced and CSV routes: PASS.
+- Chromium: actual HTTP-returned demo HTML with bundled CSS/JS inserted inline (direct navigation blocked by browser policy). Zoom, slider/pan window, crosshair, pinned candle, reset and RSI tooltip checked with no page JS errors. This is not a full network browser E2E test.
+- Live provider payloads, real Telegram/browser notification delivery and native Windows execution: unverified. Default SQLite build not tested because external dependencies unavailable.

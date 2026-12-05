@@ -1,0 +1,53 @@
+# Watchdog engineering backlog — v0.7 and beyond
+
+Statuses: **[x]** implemented in this increment (fixture validation unless noted), **[~]** partial, **[ ]** outstanding. This is a prioritised bucket list, not a promise of production performance. Every feature is read-only with respect to brokerage accounts. All prices IRR, cash summaries toman (divide IRR by 10). Keep prior config, archives, alerts and browser workspace intact. No new Go dependency for portable build.
+
+## A. Data foundation (P0 — dependency of every model)
+- [x] Persist an instrument catalog from observed boards, keyed by provider instrument ID when available, retain last known timestamp and terms; separate demo and live state. Never assign retrieval time as quote time.
+- [x] Display coverage: dated, fresh, undated, inactive, valid spread/depth, independent agreement; mark scan errors, show last capture time. Missing is not zero.
+- [~] Automatic discovery/cache: existing bounded top-turnover scan + historical fallback; durable catalog now available for inspection and fallback discovery. Configurable limits (16/10 defaults, up to 64 equity and 30 option histories; max 8 workers). Expand to incremental complete universe, expired series, deduplication and resumable queue with per-source rate limits, retries, health probes and cache expiry.
+- [ ] Validate raw board, ticker history, client flow and status against actual broker/official observations. Acquire independent normalized feed; lineage must differ, not merely source label. Acceptance: matched IDs, price, expiry, multiplier, quote timestamp, bid/ask and depth; fixtures for actual errors and conflicting sources.
+- [ ] Official session calendar, suspension/early-close handling and instrument status. Add historical contract lifecycle and corporate actions (splits/dividends), store raw and adjusted bars with point-in-time revision. Acceptance: no signals on closures or incorrect adjustment dates; no survivorship bias.
+- [ ] Intraday trades and L2 collection: sequence IDs, event times, gaps, queues, depth, cancellations, trade-side inference with uncertainty, time-of-day volume baselines, VWAP. Validate against raw trade/queue history. Add historical fundamental statements, dated NAV, sector mappings, FX/copper/gold/rates with currencies and units.
+
+## B. Research, ranking and independent evidence (P0)
+- [x] Rank by transparent risk-aware historical score (median, weighted upside/downside, conservative positive-frequency bound, option liquidity penalty); keep upside as a sortable/exportable column. Not expected return or probability.
+- [x] Evidence council: separate trend, momentum, historical volume, strategy triggers, quote availability, valuation, flow and news availability; show conflicting/unknown votes. No fabricated expert agreement. Adversarial checks: overextension, negative median, large adverse tail, missing execution evidence.
+- [x] Decision explanation: current entry band, stop, targets and why WAIT, link to existing alerts; keep historical premium scenarios separate from underlying options expiry targets.
+- [x] Fixed strategies: EMA reclaim, 20-observation breakout, RSI recovery; use completed bars only. Explicit next-open entry and exit five observations later; full entry/exit fees; no same-close fills.
+- [~] Multi-horizon trend (20/50/100-observation trend comparisons); pending actual intraday/weekly/monthly resampling and alignment. Volume anomaly vs prior observations, not evidence of accumulation by itself.
+- [ ] Add sector rotation, abnormal flow/volume, higher-low validation and queue absorption; validate exact timing, spread and trading status. Independent fundamental valuation (historical EPS, margins, NAV) and event assessment. No automatic BUY until these gates are real.
+
+## C. Model evaluation and research replay (P0)
+- [x] Chronological 65/35 train/holdout split, purge trades crossing boundary, non-overlapping trades within each strategy, fixed unoptimized rules; compare held-out Brier loss of smoothed training success rate against 0.5 baseline; held-out return, count, frequency, Wilson interval, drawdown and profit factor (undefined when no losses). Show sample size and missingness.
+- [x] Withhold calibrated trade probability. A holdout success frequency is not a calibrated probability for today's entry; single-instrument unadjusted series too small, especially options.
+- [ ] Versioned point-in-time dataset, purged walk-forward multi-asset folds and untouched final test, realistic slippage, limit/queue constraints, expiry settlement, corporate actions, costs, risk sizing and no-lookahead regression. Calibration bins, Brier/log loss, reliability diagram and uncertainty, minimum sample sizes, model drift and promotion/rollback policy. Compare to baseline and simple strategies; avoid fitting to held-out results. Acceptance: enough independent samples and documented calibration before exposing trade probability.
+- [ ] Time-series replay UI with event stepping, pause, date/market filters, execution simulator and portfolio drawdown; prevent future data access.
+
+## D. Signal ledger and portfolio (P1)
+- [x] Durable, immutable daily verified watch candidates (model version, entry/stop/targets, quote/source time, status), track later verified spot crossing stop/target, expiry/deadline without manufacturing fills. Mark observations as observations, not P&L. No signals created by demo or browsing. Persist and export records.
+- [x] Manual and paper journal: record long share/call/put, quantity, multiplier, premium, actual fee amounts, expiry, notes, dated entry and full exit. Separate actual and paper. Compute cost, realized net cash P&L; mark open only against fresh executable bid with enough depth and matching terms. Missing quotes yield unknown P&L. Exposure by underlying and full-premium budget warnings. Local-only mutation with anti-CSRF token, backup/rollback on failure; no broker operations.
+- [~] Stress tests: explicit spot shocks for standalone option expiry payoff; journal tracks premium cost and concentration. Pending joint spot/IV/rates stress, correlation, Greeks aggregation, multi-leg risk, partial fills and positions reconciliation.
+- [~] Existing persistent stop/entry/target alerts remain. Journal links to alert creation. Pending trailing stops, break-even, partial profit-taking, expiry reminders, durable retries and cross-device alerts. No stop fill guarantee.
+- [ ] Automatic paper orders with bid/ask/depth replay, partial fills and conservative expiry handling; do not turn a price touch into an execution. Automated signal outcome tracking needs entry-confirmed fills, censoring, and settlement before reporting win rate or profit factor.
+
+## E. Options intelligence (P1)
+- [x] Standalone explicit-input expiry payoff lab, spot shock table, break-even including estimated fees, total maximum premium loss, optional BSM scenario price with days/vol/rate/yield entered; no invented IV or quotes. Compare expiry and model scenario, clear units.
+- [~] Existing validated IV/Greeks for synchronized quotes; dedicated strike/expiry comparison matrix with reported OI bars and synchronized payoff inputs now available; pending IV smile/surface, aggregated strike-level OI charts, actual historical IV rank, theta curve and unusual activity. Only comparable verified terms; no interpolation across missing strikes without explicit labeling.
+- [ ] Rollover comparison and contract selection using spreads, OI, expiry, settlement, total risk and model sensitivity. Probability of touching target requires validated process; option returns depend on underlying, IV, time and liquidity. Exercise/funding/tax rules need official confirmation.
+
+## F. Market overview and news (P1)
+- [x] Board snapshot overview and turnover-ranked color tiles with timestamp and source, separate undated tiles; no market-wide claim on subset.
+- [~] Existing news desk has RSS/CODAL, dated source URLs and optional LLM. Added exact-title grouping with distinct source links and original dates, official CODAL domain labels, and news links from the council; no sentiment score from headlines alone. Pending real numeric macro sources, fuzzy event deduplication and independently verified evidence grades.
+- [ ] Sector heatmaps, net retail flow, queue and options OI heatmaps from validated inputs. Event extraction with publication/event timestamps, entity mappings, materiality, citations, economic calendar and historical event study; LLM bullish/bearish/risk perspectives with schema validation and no overrides of risk gates. API key must remain local environment secret; verify provider before any actual LLM request.
+
+## G. Extensibility and workspace (P2)
+- [x] Existing display modules, settings, sorting, watchlists and chart gestures retained. New pages use workspace theme and configurable sections/columns. New ranking field exposed to modules.
+- [ ] Computational plugins: manifest ID/version/API, input/output schema, config schema, resource/time limits, capability permissions, health/error isolation, deterministic tests, no ambient secrets or broker/network/filesystem access. Prefer WASM sandbox; do not load arbitrary native plugins. Add provider/strategy/indicator/model/risk/notification/visualization interfaces, dependency validation, atomic reload and rollback. Never allow plugins to bypass core risk gate.
+- [ ] Server-side workspace persistence with revisions/migration and explicit browser import; dockable/resizable panels, keyboard command palette, instrument comparison, fullscreen charts, annotations, presets and multi-monitor. Keep simple mode readable.
+
+## H. Reliability, delivery and release gates (P0/P2)
+- [x] Portable build tests, CI workflow configured (not run on GitHub yet) for Windows/Linux cross-builds and Go regression tests, JS syntax checks; no dependency downloads required for portable build. Preserve SQLite option; don't claim it tested if dependency unavailable.
+- [~] Atomic JSON state files, separate demo/live, schema version and backup; archive still JSONL by default. Pending retention, indexing, migration verification, crash recovery, encrypted backup/export, structured log/health metrics and signed release updates.
+- [ ] Verify on native Windows with real provider data, test browser and notification delivery, validate independent data/actual calendar, product fees and trading rules. No production readiness until these pass.
+- [ ] Publish full source and gallery to GitHub via authorized git access; never overwrite private local files. Existing repo may lag local release; update only when transfer possible.

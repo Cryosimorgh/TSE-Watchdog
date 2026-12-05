@@ -108,7 +108,7 @@ func timestamp(m obj) time.Time {
 	return t
 }
 func expiry(m obj) time.Time {
-	d := str(m, "endDate", "endGregorianDate", "endDEven", "maturityDate", "expiryDate")
+	d := str(m, "endGregorianDate", "endDEven", "endDate", "maturityDate", "expiryDate")
 	d = strings.ReplaceAll(strings.ReplaceAll(d, "-", ""), "/", "")
 	if len(d) != 8 || d < "20000101" || d > "21000101" {
 		return time.Time{}
@@ -143,40 +143,39 @@ func parseStocks(v any) ([]Quote, error) {
 	for _, m := range rs {
 		q := stock(m)
 		typ := str(m, "yVal")
-		if q.Symbol != "" && q.ID != "" && q.Last > 0 && (typ == "300" || typ == "305" || typ == "309" || typ == "307") {
+		if q.Symbol != "" && validCode(q.ID) && q.Last > 0 && (typ == "300" || typ == "303" || typ == "305" || typ == "309" || typ == "307" || typ == "306") && !optionTicker(q.Symbol) {
 			out = append(out, q)
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no recognized equity/ETF rows")
+		return nil, fmt.Errorf("no recognized equity/ETF rows (provider returned %d rows; check yVal and field mappings)", len(rs))
 	}
 	return out, nil
 }
 
 // Paired option rows: aliases are explicit, unknown fields fail closed. Live payload validation required.
 func parseOptions(v any) ([]Quote, error) {
-	rs, e := rows(v, "instrumentOptionMarketWatch", "instrumentOptionMarketWatchDto", "optionMarketWatch", "records")
+	rs, e := rows(v, "instrumentOptMarketWatch", "instrumentOptionMarketWatch", "instrumentOptionMarketWatchDto", "optionMarketWatch", "records")
 	if e != nil {
 		return nil, e
 	}
 	out := []Quote{}
 	for _, m := range rs {
 		for _, side := range []string{"call", "put"} {
-			p := "1"
-			prefix := "ض"
+			p, suf, prefix := "1", "_C", "ض"
 			if side == "put" {
-				p = "2"
-				prefix = "ط"
+				p, suf, prefix = "2", "_P", "ط"
 			}
-			q := Quote{Kind: side, Source: "TSETMC", Symbol: norm(str(m, side+"Ticker", "lVal18AFC"+p)), ID: str(m, side+"InstrumentCode", "insCode"+p), Underlying: norm(str(m, "underlyingTicker", "uaLVal18AFC", "lVal18AFCBase")), AsOf: timestamp(m), Expiry: expiry(m), Strike: num(m, "strikePrice", "strike"), Multiplier: num(m, "contractSize"), Last: num(m, side+"LastPrice", "pDrCotVal"+p), Close: num(m, side+"ClosingPrice", "pClosing"+p), Bid: num(m, side+"BidPrice", "pMeDem"+p), Ask: num(m, side+"AskPrice", "pMeOf"+p), BidSize: num(m, side+"BidVolume", "qTitMeDem"+p), AskSize: num(m, side+"AskVolume", "qTitMeOf"+p), Volume: num(m, side+"TradeVolume", "qTotTran5J"+p), Turnover: num(m, side+"TradeValue", "qTotCap"+p), OI: num(m, side+"OpenPositions", "openPosition"+p)}
-			q.Active = str(m, "cEtaval"+p) == "A"
-			if strings.HasPrefix(q.Symbol, prefix) && q.ID != "" && q.Underlying != "" && q.Strike > 0 && q.Multiplier > 0 && !q.Expiry.IsZero() {
+			q := Quote{Kind: side, Source: "TSETMC", Symbol: norm(str(m, "lVal18AFC"+suf, side+"Ticker", "lVal18AFC"+p)), ID: str(m, "insCode"+suf, side+"InstrumentCode", "insCode"+p), Underlying: norm(str(m, "lval30_UA", "underlyingTicker", "uaLVal18AFC", "lVal18AFCBase")), UnderlyingID: str(m, "uaInsCode", "underlyingInstrumentCode"), AsOf: timestamp(m), Expiry: expiry(m), Strike: num(m, "strikePrice", "strike"), Multiplier: num(m, "contractSize"), Last: num(m, "pDrCotVal"+suf, side+"LastPrice", "pDrCotVal"+p), Close: num(m, "pClosing"+suf, side+"ClosingPrice", "pClosing"+p), Bid: num(m, "pMeDem"+suf, side+"BidPrice", "pMeDem"+p), Ask: num(m, "pMeOf"+suf, side+"AskPrice", "pMeOf"+p), BidSize: num(m, "qTitMeDem"+suf, side+"BidVolume", "qTitMeDem"+p), AskSize: num(m, "qTitMeOf"+suf, side+"AskVolume", "qTitMeOf"+p), Volume: num(m, "qTotTran5J"+suf, side+"TradeVolume", "qTotTran5J"+p), Turnover: num(m, "qTotCap"+suf, side+"TradeValue", "qTotCap"+p), OI: num(m, "oP"+suf, side+"OpenPositions", "openPosition"+p)}
+			// The official paired board commonly has no trade date/time or exchange state. Keep such quotes undated/inactive for live gates.
+			q.Active = str(m, "cEtaval"+suf, "cEtaval"+p) == "A"
+			if strings.HasPrefix(q.Symbol, prefix) && validCode(q.ID) && q.Underlying != "" && q.Strike > 0 && q.Multiplier > 0 && !q.Expiry.IsZero() {
 				out = append(out, q)
 			}
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("unrecognized option schema or no valid contract terms; inspect probe output")
+		return nil, fmt.Errorf("option board: %d provider rows, no recognized contracts; inspect raw response", len(rs))
 	}
 	return out, nil
 }
@@ -240,35 +239,77 @@ func live(ctx context.Context, c Config) (Snapshot, []Quote) {
 				secondary = q
 			} else {
 				s.Quotes = append(s.Quotes, q...)
+				s.Notes = append(s.Notes, fmt.Sprintf("%s: %d parsed instruments", task.name, len(q)))
 			}
 		}()
 	}
 	wg.Wait()
+	if c.PrimaryURL == "" {
+		hasShare, hasOption := false, false
+		for _, q := range s.Quotes {
+			if q.Kind == "share" {
+				hasShare = true
+			} else {
+				hasOption = true
+			}
+		}
+		if !hasShare {
+			q, e := legacyBoard(ctx)
+			if e != nil {
+				s.Notes = append(s.Notes, "Legacy board: "+e.Error())
+			} else {
+				s.Quotes = append(s.Quotes, q...)
+				s.Notes = append(s.Notes, "Legacy board: timestamps unavailable; research only.")
+			}
+		}
+		if !hasOption {
+			for _, market := range []string{"1", "2"} {
+				v, e := get(ctx, base+"Instrument/GetInstrumentOptionMarketWatch/"+market)
+				var q []Quote
+				if e == nil {
+					q, e = parseOptions(v)
+				}
+				if e != nil {
+					s.Notes = append(s.Notes, "Option board /"+market+": "+e.Error())
+				} else {
+					s.Quotes = append(s.Quotes, q...)
+				}
+			}
+		}
+	}
 	if c.SecondaryURL == "" {
 		s.Notes = append(s.Notes, "Independent source not configured; no verified entry.")
 	}
 	return s, secondary
 }
 func marketURL() string {
-	p := url.Values{"market": {"0"}, "withBestLimits": {"true"}, "showTraded": {"false"}, "hEven": {"0"}, "RefID": {"0"}}
+	p := url.Values{"market": {"0"}, "industrialGroup": {""}, "withBestLimits": {"true"}, "showTraded": {"false"}, "hEven": {"0"}, "RefID": {"0"}}
 	for i := 0; i < 9; i++ {
 		p.Set(fmt.Sprintf("paperTypes[%d]", i), strconv.Itoa(i+1))
 	}
 	return base + "ClosingPrice/GetMarketWatch?" + p.Encode()
 }
 func probe(ctx context.Context) error {
-	for name, u := range map[string]string{"equities": marketURL(), "options": base + "Instrument/GetInstrumentOptionMarketWatch/0"} {
-		v, e := get(ctx, u)
+	failures := []string{}
+	endpoints := []struct{ name, url string }{{"equities", marketURL()}, {"options", base + "Instrument/GetInstrumentOptionMarketWatch/0"}, {"options-tse", base + "Instrument/GetInstrumentOptionMarketWatch/1"}, {"options-ifb", base + "Instrument/GetInstrumentOptionMarketWatch/2"}}
+	for _, ep := range endpoints {
+		v, e := get(ctx, ep.url)
+		if e == nil {
+			var raw []byte
+			raw, e = json.MarshalIndent(v, "", "  ")
+			if e == nil {
+				e = os.WriteFile(ep.name+"-raw.json", raw, 0600)
+			}
+		}
 		if e != nil {
-			return e
+			failures = append(failures, ep.name+": "+e.Error())
+			fmt.Println(ep.name + ": " + e.Error())
+		} else {
+			fmt.Println(ep.name + ": raw response saved")
 		}
-		b, e := json.MarshalIndent(v, "", "  ")
-		if e != nil {
-			return e
-		}
-		if e = os.WriteFile(name+"-raw.json", b, 0600); e != nil {
-			return e
-		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("partial probe failures (%d/%d); successful raw files retained", len(failures), len(endpoints))
 	}
 	return nil
 }

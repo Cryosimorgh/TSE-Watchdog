@@ -7,5 +7,28 @@
   "PrimaryURL": "",
   "SecondaryURL": "",
   "Holidays": [],
-  "Plans": []
+  "Plans": [],
+  "ScoutSymbols": [],
+  "NewsFeeds": [
+    "https://boursepress.ir/rss/feeds/latest",
+    "https://nabzebourse.com/fa/rss/allnews"
+  ],
+  "MacroURL": "",
+  "LLMModel": "",
+  "LLMURL": "",
+  "ModelRate": null,
+  "ModelYield": null,
+  "ModuleDir": "modules",
+  "ScoutLimit": 16,
+  "OptionScoutLimit": 10,
+  "ScoutWorkers": 4,
+  "HistoryCacheDir": "history-cache",
+  "HistoryBatch": 0,
+  "SourceLineage": {},
+  "RequireLineage": true,
+  "SessionOverrides": [],
+  "SectorMap": {},
+  "CorporateActions": [],
+  "CalendarEvents": [],
+  "FundamentalHistory": []
 }

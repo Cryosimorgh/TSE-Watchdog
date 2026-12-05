@@ -1,0 +1,1 @@
+{"api":1,"id":"above-sma-20","version":"1.0.0","title":"Close above preceding 20-bar mean","operator":"above_sma","window":20,"threshold":0}

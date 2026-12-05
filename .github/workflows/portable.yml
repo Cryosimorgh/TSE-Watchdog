@@ -1,0 +1,60 @@
+name: Portable validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - name: Test portable implementation
+        env:
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+        run: |
+          go test -tags portable ./...
+          go test -race -tags portable ./...
+          go vet -tags portable ./...
+          for file in web/*.js; do node --check "$file"; done
+      - name: Build Windows and Linux binaries
+        env:
+          CGO_ENABLED: '0'
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+          GOARCH: amd64
+        run: |
+          mkdir -p dist
+          GOOS=windows go build -tags portable -trimpath -o dist/watchdog-windows-amd64.exe .
+          GOOS=linux go build -tags portable -trimpath -o dist/watchdog-linux-amd64 .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watchdog-portable-amd64
+          path: dist/
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - name: Native Windows tests and build
+        shell: pwsh
+        env:
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+          CGO_ENABLED: '0'
+        run: |
+          go test -tags portable ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -tags portable -trimpath -o watchdog.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\watchdog.exe -demo -mode once -db "$env:RUNNER_TEMP\watchdog-ci.jsonl"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,25 +1,101 @@
-# TSE Watchdog — v0.3.1 latest-market lookup
+# TSE Watchdog — v0.8 research, validation and execution simulation
 
-<!-- watchdog-gallery:start -->
-## Feature gallery — v0.4–v0.6 previews
+**Latest portable release: v0.8.** Read [Quick start](QUICKSTART-v0.8.md) and [remaining-backlog ledger](BACKLOG-v0.8.md) before upgrading. New capabilities include date-stepped research replay, multi-asset walk-forward diagnostics, paper buy/sell limit and stop-limit simulation, partial exits, trailing/expiry alerts, historical IV samples, timeframes, fundamental/event imports, snapshot book history, optional persistent history cache, a signed-manifest verifier and browser workspace controls. Code-level features do not certify provider data or trading profitability. Independent source-lineage declarations are required for live corroboration; no automatic broker orders. Prior gallery screenshots below are older-version demonstrations.
 
-These screenshots show newer local development builds using synthetic demo data. The application source currently on this branch is v0.3.1; the features pictured below are previews of later versions, not a claim that those releases are already published here.
 
-| Simple market research (v0.5) | Technical chart (v0.4) |
-| --- | --- |
-| ![Ranked upside and downside scenarios](docs/images/simple-preview.webp) | ![Price chart with technical regions and forecast bands](docs/images/chart-preview.webp) |
-| Historical return scenarios and positive-period frequency. | Price structure, support/resistance and trend shading. |
+Read the **[detailed engineering backlog](BACKLOG-v0.7.md)**, [quick start](QUICKSTART-v0.7.md) and [validation record](TESTING-v0.7.txt). This release implements the first major intelligence and portfolio slices of that backlog; it is not a completed production trading platform.
 
-| Watchlists (v0.6) | Workspace settings (v0.6) |
-| --- | --- |
-| ![Named watchlists and ticker bookmarks](docs/images/watchlists-preview.webp) | ![Customizable workspace settings](docs/images/settings-preview.webp) |
-| Bookmarks, named lists, notes and alert shortcuts. | Page layout, column visibility and appearance preferences. |
+- **Research:** risk-aware historical ranking with upside still sortable, fixed-rule chronological holdout validation, decision evidence and contrary evidence. No trade-specific calibrated probabilities.
+- **Overview:** persistent instrument catalog, coverage counts, source diagnostics, turnover-ranked tiles, catalog CSV. Catalog fallback supports closed-market discovery.
+- **Options:** expiry/strike comparison, OI bars and conditional IV, standalone fee-aware expiry and BSM scenario lab.
+- **Portfolio:** separate actual/manual paper entries and full exits, cash P&L, estimated fresh bid marks, open-cost exposure and premium-risk warnings. Local-only, no brokerage connection.
+- **Signals:** verified watch-candidate audit ledger, deduplication, observed spot targets/stops and CSV. A target observation is not a trade win.
+- **News:** exact-title evidence groups with original dates and links. Optional LLM remains unchanged.
+- **Config:** ScoutLimit, OptionScoutLimit and ScoutWorkers control bounded discovery; 0 uses defaults. New pages use existing workspace settings.
 
-Preview images are reduced in size for the README. Historical scenarios are not calibrated probabilities of profit.
-<!-- watchdog-gallery:end -->
+The portable build requires no external Go modules. No trade execution, live data claims, or automatic strategy promotion. Actual provider validation and full calibration are still required. CI workflow is supplied but not run on GitHub in this release. Existing screenshots below document previous versions (synthetic demo).
+
+---
+
+# TSE Watchdog v0.6 — modular workspace
+
+## Workspace update
+
+**Watchlists:** bookmark any ticker via its star, create named lists, add private notes, sort and filter, export CSV, and jump to research or price alerts. Settings and lists persist in browser-local storage; export/import JSON for backups.
+
+**Settings:** individual semantic and chart colors, light/dark presets, font family and scale, density, page width, corner radius, chart layers/range, browser refresh interval, page-specific component and column visibility/order, and saved table sorts. Visit a page to discover its components. Local engine config can be edited as JSON and saved with a backup; restart to apply. No API keys in settings.
+
+**Modules:** add, edit or remove declarative manifests in `modules/` without rebuilding. Registry is checked every five seconds in visible tabs. Supports tables, metric cards and text on existing page data. Invalid modules are isolated and reported; no arbitrary executable plugins. See [MODULES.md](MODULES.md) and [Quick start](QUICKSTART-v0.6.md).
+
+Existing technical analysis, alerts, and research safety rules are unchanged. See previous release documentation below. Screenshots use synthetic demo data.
+
+![Watchlists](docs/images/workspace-watchlists.png)
+
+![Page and column customization](docs/images/workspace-settings.png)
+
+
+See [v0.5 quick start](QUICKSTART-v0.5.md) and [validation report](TESTING-v0.5.txt). The earlier v0.4 screenshots and implementation details below are retained for context.
+
+## Simple research mode (default)
+
+![Simple ranked historical scenarios](docs/images/simple-v05.png)
+
+Ranked dry-run historical upside, typical and adverse scenarios, positive-period frequency and alert links. All screenshots show synthetic demo data. Historical positive periods are not a calibrated trade win probability.
+
+## Advanced research: interactive chart
+
+![Advanced interactive chart and indicator explanations](docs/images/interactive-v05.png)
+
+Zoom, drag, inspect synchronized price/indicator crosshairs, and pin readings. CSV export, persistent one-shot buy/sell/stop alerts and Telegram/browser notification options are documented in the quick start. The underlying provider and independent verification limitations still apply.
+
+---
+
+# TSE Watchdog v0.4 — market intelligence release
+
+Start with [QUICKSTART-v0.4.md](QUICKSTART-v0.4.md) and [ROADMAP.md](ROADMAP.md) for current features and limitations. The historical v0.3.1 documentation below is retained for storage, configuration and prior architecture details; newer release notes supersede it.
 
 
 Read-only research application for Tehran/IFB equities, purchased calls (ض), and purchased puts (ط). Not an execution system. The primary interface is a compact color-coded watchlist: current underlying, bid/ask, trigger, entry range, move needed, stop, expiry scenario targets, return, R/R, score and illustrative size. No current quotes are bundled. Demo data is explicitly synthetic.
+
+## Feature gallery
+
+Screenshots below are rendered from the actual v0.4 application in **synthetic demo mode**. Prices, scores, and scenarios are illustrative, not live market observations or trading recommendations. No API keys or private trading history are included.
+
+### Automatic market scout
+
+Scans the available universe and ranks equities and options without requiring a ticker first. Compare reference prices, displayed asks, conditional entry zones, required moves, stops, targets and quality scores. Coverage and feed diagnostics remain visible.
+
+![Market scout showing automatically ranked synthetic equity and option candidates](docs/images/market-scout.png)
+
+### Technical regions and indicator charts
+
+Inspect a candidate using color-coded rising, falling and ranging regimes; support and resistance hypotheses; candlesticks; EMA20/50; volume; RSI14; MACD; and the five-session empirical scenario band. The chart separates historical observations from modeled scenarios.
+
+![Technical chart with regime shading, price zones, moving averages, forecast band, volume, RSI and MACD](docs/images/technical-chart.png)
+
+### Forecast validation and historical replay
+
+Read the technical explanation, empirical bear/median/bull cases, walk-forward band coverage and forecast errors against a baseline, and fee-aware fixed-strategy replay. The option valuation panel stays unavailable until explicit model assumptions and suitable quotes are supplied. Scores and historical win rates are not calibrated probabilities of profit.
+
+![Technical explanation, empirical scenarios, historical strategy replay and option valuation panel](docs/images/analysis-models.png)
+
+### Option-chain inspection
+
+Compare related calls and puts, including strike, expiry, multiplier, reported volume, open interest, displayed depth and provider timestamp. Closed-market quotes are not executable.
+
+![Related call and put option contracts with liquidity and contract metadata](docs/images/option-chain.png)
+
+### Live watchlist and graphical help
+
+The compact session scanner groups current price, entry range and required move. Color distinguishes direction and conditional status; explanatory header tooltips and small diagrams help interpret the columns. Collapsible sections retain their state across partial refreshes.
+
+![Live watchlist showing an expanded move-to-entry explanatory tooltip and price-zone diagram](docs/images/live-watchlist-tooltip.png)
+
+### News, disclosures and optional LLM analysis
+
+Browse retrieved headlines and CODAL disclosures, filter by ticker, inspect configured macro feeds and optionally request LLM synthesis. This screenshot deliberately shows the demo's unconfigured state: external feeds and LLM calls are disabled in demo mode. Live provider validation is still outstanding.
+
+![News and catalysts page showing headline filtering, macro prices and optional LLM configuration](docs/images/news-catalysts.png)
 
 ## v0.3.1: Browse without recording a session
 

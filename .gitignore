@@ -8,3 +8,13 @@ config.json
 *.jsonl
 watchdog-windows-amd64.exe
 watchdog-linux-amd64
+
+*.alerts.json
+*.alerts.json.demo
+*.alerts.json.tmp
+config.json.bak
+.watchdog-config-*
+*.intelligence.json*
+.watchdog-ledger-*
+*.workspace.json*
+history-cache/
