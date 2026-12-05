@@ -1,5 +1,10 @@
 # TSE Watchdog — v0.8 research, validation and execution simulation
 
+### Market-wide options ranking
+
+Open `/options` to evaluate every recorded unexpired call and put before filtering. Default: all underlyings, minimum 14 calendar days to expiry, buy-quality score descending. Filter by call/put, moneyness, days, spread, volume, open interest, score, available two-sided book and fresh active quotes. Export the same filtered rows to CSV. The score is a transparent 0–5 contract-quality heuristic (spread 1.25, depth/activity 1, expiry 1, moneyness 1, estimated break-even distance 0.75), not a directional prediction or win probability. Unknown spot factors earn no points, and moneyness filters reject unknown spots. Undated or unsynchronized spot references are explicitly provisional; execution gates remain unchanged. The scanner covers the stored catalog, not contracts absent from the provider/catalog. Save the filter URL as a bookmark for reuse.
+
+
 **Latest portable release: v0.8.** Read [Quick start](QUICKSTART-v0.8.md) and [remaining-backlog ledger](BACKLOG-v0.8.md) before upgrading. New capabilities include date-stepped research replay, multi-asset walk-forward diagnostics, paper buy/sell limit and stop-limit simulation, partial exits, trailing/expiry alerts, historical IV samples, timeframes, fundamental/event imports, snapshot book history, optional persistent history cache, a signed-manifest verifier and browser workspace controls. Code-level features do not certify provider data or trading profitability. Independent source-lineage declarations are required for live corroboration; no automatic broker orders. Prior gallery screenshots below are older-version demonstrations.
 
 
