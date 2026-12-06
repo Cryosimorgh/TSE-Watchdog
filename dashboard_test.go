@@ -83,3 +83,10 @@ func TestFourTabNavigation(t *testing.T){
 	if strings.Count(s,"<a ")!=4 {t.Fatal(s)}
 	for _,p:=range []string{"/research","/options","/mock","/alerts"}{if !strings.Contains(s,p){t.Fatal(p)}}
 }
+
+func TestHomeOpensShareScout(t *testing.T){
+	m:=dashboardRoutes(&App{},nil,false,defaults())
+	w:=httptest.NewRecorder()
+	m.ServeHTTP(w,httptest.NewRequest("GET","/",nil))
+	if w.Code!=303||w.Header().Get("Location")!="/research"{t.Fatalf("home: %d %s",w.Code,w.Header().Get("Location"))}
+}

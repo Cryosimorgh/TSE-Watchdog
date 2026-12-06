@@ -45,10 +45,13 @@ func mockRecent(s Snapshot, received, now time.Time,c Config) bool {
 	return !received.IsZero()&&!received.After(now)&&now.Sub(received)<=time.Duration(maxAge)*time.Second&&(s.Demo||session(now,c))
 }
 func mockFind(s Snapshot,key string)(Quote,bool){
+	if key=="" {return Quote{},false}
 	var out Quote
 	n:=0
 	for _,q:=range s.Quotes {
-		if quoteKey(q)==key || q.ID==key&&key!="" || norm(q.Symbol)==norm(key)&&key!="" {out=q;n++}
+		match:=false
+		if strings.HasPrefix(key,"id:")||strings.HasPrefix(key,"symbol:"){match=quoteKey(q)==key}else if validCode(key){match=q.ID==key}else{match=norm(q.Symbol)==norm(key)}
+		if match{out=q;n++}
 	}
 	return out,n==1
 }

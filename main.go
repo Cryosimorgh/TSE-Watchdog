@@ -218,6 +218,7 @@ func main() {
 		} else {
 			s = Snapshot{AsOf: now, Notes: []string{"Outside configured Tehran session; no live entry."}}
 		}
+		received:=time.Now()
 		var prev []Quote
 		if len(s.Quotes) > 0 {
 			prev = store.previous(s.Demo)
@@ -232,7 +233,7 @@ func main() {
 		}
 		a.mu.Lock()
 		a.r = r
-		if len(s.Quotes)>0 { a.marketSnapshot=s; a.marketReceived=time.Now() }
+		if len(s.Quotes)>0 { a.marketSnapshot=s; a.marketReceived=received }
 		a.mu.Unlock()
 		printReport(r)
 		if *demoMode {

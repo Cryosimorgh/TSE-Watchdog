@@ -3,7 +3,7 @@
   const KEY='tse-watchdog-workspace-v1';
   const main=document.querySelector('main'); if(!main)return;
   const page=main.dataset.wdPage||'live';
-  const pages=['live','research-simple','research-advanced','ticker-simple','ticker-advanced','history','news','alerts','bookmarks','overview','portfolio','signals','options-lab','options','lab','paper'];
+  const pages=['live','research-simple','research-advanced','ticker-simple','ticker-advanced','history','news','alerts','bookmarks','overview','portfolio','signals','options-lab','options','lab','paper','mock'];
   const palettes={slate:{bg:'#171b21',panel:'#20252d',line:'#343b45',text:'#e3e6eb',muted:'#a7aeb9',good:'#8bc5a5',warn:'#e2c27f',near:'#dba987',bad:'#e4a0a4',info:'#a2bfd5',ema20:'#a2bfd5',ema50:'#b9acd7'},midnight:{bg:'#111827',panel:'#1b2635',line:'#354357',text:'#e7edf4',muted:'#a8b7cb',good:'#77cfaa',warn:'#e2c27f',near:'#e9a97e',bad:'#f0a4aa',info:'#8ebde2',ema20:'#8ebde2',ema50:'#c1a9e5'},light:{bg:'#f3f5f7',panel:'#ffffff',line:'#ced5de',text:'#212b36',muted:'#52616f',good:'#176645',warn:'#805400',near:'#8d461c',bad:'#a42d39',info:'#245a87',ema20:'#245a87',ema50:'#784ca5'}};
   const base=()=>({version:1,appearance:{theme:'slate',colors:{...palettes.slate},font:'system',size:14,density:12,width:1800,radius:9,chartRange:'90',zones:true,emas:true,forecast:true,refresh:30},layouts:{},catalog:{},lists:[{id:'favorites',name:'Favorites',items:[]}],activeList:'favorites'});
   let state=base(), warning='';
@@ -57,7 +57,8 @@
     main.querySelectorAll('#research-chart .plot-panel,[id$="-plot"]').forEach(e=>{if(e.id&&e.closest('#research-chart')){e.dataset.wdModule=e.id;e.dataset.wdLabel=e.id.replace('-plot',' chart');}});
     main.querySelectorAll('[data-wd-module="analysis"] > article,[data-wd-module="metadata"] > article').forEach(e=>{if(!e.dataset.wdModule){const label=e.querySelector('h3')?.textContent.trim()||'Analysis';e.dataset.wdModule=e.parentElement.dataset.wdModule+'-'+hash(label.replace(/\d{4}-\d{2}-\d{2}/g,''));e.dataset.wdLabel=label;}});
     const nodes=[...main.querySelectorAll('[data-wd-module]')];
-    for(const e of nodes)e.classList.toggle('wd-hidden',layout().hidden.includes(e.dataset.wdModule));
+    for(const e of nodes)e.classList.toggle('wd-hidden',!main.dataset.wdCompact&&layout().hidden.includes(e.dataset.wdModule));
+    if(main.dataset.wdCompact)return nodes.map(e=>({id:e.dataset.wdModule,label:labelOf(e),group:'page'}));
     // Reorder within a layout group, without detaching controls, forms or chart listeners.
     const groups=new Map();for(const e of nodes){if(!groups.has(e.parentElement))groups.set(e.parentElement,[]);groups.get(e.parentElement).push(e);}
     for(const [parent,items]of groups){const order=layout().order;const sorted=[...items].sort((a,b)=>(order.indexOf(a.dataset.wdModule)<0?9999:order.indexOf(a.dataset.wdModule))-(order.indexOf(b.dataset.wdModule)<0?9999:order.indexOf(b.dataset.wdModule)));if(sorted.some((x,i)=>x!==items[i])){const anchors=items.map(x=>{const c=document.createComment('workspace slot');parent.insertBefore(c,x);return c;});anchors.forEach((a,i)=>a.replaceWith(sorted[i]));}}
@@ -75,7 +76,7 @@
   function rawCell(td){if(!td)return null;if(td.hasAttribute('data-wd-value'))return td.dataset.wdValue;const input=td.querySelector('input:not([type=hidden])');if(input)return input.value;const clone=td.cloneNode(true);clone.querySelectorAll('small,.wd-star,.wd-sort,form').forEach(e=>e.remove());return clone.textContent.trim();}
   function sortValue(td,label){let s=rawCell(td);if(s==null||/^(?:—|–|N\/A|unavailable|insufficient history|)$/i.test(s))return null;const name=label.toLowerCase();if(/ticker|type|status|source|condition|manage|action|list|note|date|time|symbol|trend|reason/.test(name)&&!/trend \/ rsi/.test(name))return s;const m=s.replace(/,/g,'').replace(/[−–]/g,'-').match(/^[+\-]?(?:\d+(?:\.\d+)?|\.\d+)/);return m?Number(m[0]):s;}
   const collator=new Intl.Collator(['fa','en'],{numeric:true,sensitivity:'base'});
-  function enhanceTable(table,index){const m=initTable(table,index);if(!m)return null;const l=layout(),cfg=l.columns[m.id]||{},order=[...new Set([...(cfg.order||[]),...m.cols.map(x=>x.id)])].filter(k=>m.cols.some(c=>c.id===k));const hidden=new Set((cfg.hidden||[]).filter(k=>order.includes(k)));if(order.every(k=>hidden.has(k)))hidden.delete(order[0]);
+  function enhanceTable(table,index){const m=initTable(table,index);if(!m)return null;const l=layout(),cfg=main.dataset.wdCompact?{}:(l.columns[m.id]||{}),order=[...new Set([...(cfg.order||[]),...m.cols.map(x=>x.id)])].filter(k=>m.cols.some(c=>c.id===k));const hidden=new Set((cfg.hidden||[]).filter(k=>order.includes(k)));if(order.every(k=>hidden.has(k)))hidden.delete(order[0]);
     const rows=[...table.tBodies].flatMap(b=>[...b.rows]);
     for(const tr of [table.tHead.rows[0],...rows]){if(tr.cells.length===1&&tr.cells[0].colSpan>1){tr.cells[0].colSpan=order.length-hidden.size||1;continue;}if(tr.cells.length!==m.cols.length)continue;const cs=[...tr.cells];if(!cs.every(c=>c.dataset.wdCol))cs.forEach((c,i)=>c.dataset.wdCol=m.cols[i].id);const map=new Map(cs.map(c=>[c.dataset.wdCol,c]));for(const k of order){const c=map.get(k);if(!c)continue;c.classList.toggle('wd-col-hidden',hidden.has(k));tr.append(c);}}
     table.classList.toggle('wd-reordered',order.some((k,i)=>k!==m.cols[i].id)||hidden.size>0);
