@@ -1,0 +1,1 @@
+'use strict';(()=>{const p=location.pathname;const selected=p==='/options'||p==='/options-lab'?'/options':p==='/mock'||p==='/paper'||p==='/portfolio'?'/mock':p==='/alerts'?'/alerts':'/research';for(const a of document.querySelectorAll('.four-tabs a'))if(a.getAttribute('href')===selected)a.setAttribute('aria-current','page');})();

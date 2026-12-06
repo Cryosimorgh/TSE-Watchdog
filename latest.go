@@ -182,7 +182,9 @@ func (b *marketBrowser) view(ctx context.Context, c Config, store *Store, symbol
 	v.Breadth = marketBreadth(v.Symbols)
 	sort.SliceStable(v.Symbols, func(i, j int) bool { return v.Symbols[i].Turnover > v.Symbols[j].Turnover })
 	if v.Symbol == "" {
-		v.ResearchRows, v.Coverage, v.NewsNotes = b.scout(ctx, c, v.Symbols)
+		shareBoard:=[]Quote{}
+		for _,q:=range v.Symbols { if q.Kind=="share" {shareBoard=append(shareBoard,q)} }
+		v.ResearchRows, v.Coverage, v.NewsNotes = b.scout(ctx, c, shareBoard)
 		ranks := map[string]int{}
 		for i, r := range v.ResearchRows {
 			if r.Outcome.Ready {

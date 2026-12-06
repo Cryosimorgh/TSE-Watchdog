@@ -103,6 +103,8 @@ type App struct {
 
 	mu sync.RWMutex
 	r  Report
+	marketSnapshot Snapshot
+	marketReceived time.Time
 }
 
 func (a *App) report() Report { a.mu.RLock(); defer a.mu.RUnlock(); return a.r }
@@ -230,6 +232,7 @@ func main() {
 		}
 		a.mu.Lock()
 		a.r = r
+		if len(s.Quotes)>0 { a.marketSnapshot=s; a.marketReceived=time.Now() }
 		a.mu.Unlock()
 		printReport(r)
 		if *demoMode {

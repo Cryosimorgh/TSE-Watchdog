@@ -271,8 +271,11 @@ func (b *marketBrowser) scout(ctx context.Context, c Config, board []Quote) ([]R
 		under[norm(r.Symbol)] = r
 		rows = append(rows, r)
 	}
-	scope += fmt.Sprintf(" %d/%d equity histories retrieved; at most %d option histories.", len(under), len(picks), optLimit)
 	rankResearch(rows)
+	hasOptions:=false
+	for _,q:=range qs {if q.Kind=="call"||q.Kind=="put" {hasOptions=true;break}}
+	if !hasOptions {return rows,scope+fmt.Sprintf(" %d/%d share histories retrieved.",len(under),len(picks)),notes}
+	scope += fmt.Sprintf(" %d/%d equity histories retrieved; at most %d option histories.", len(under), len(picks), optLimit)
 	opts := []ResearchRow{}
 	counts := map[string]int{}
 	for _, q := range qs {

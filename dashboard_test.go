@@ -57,7 +57,7 @@ func TestArchiveRoutes(t *testing.T) {
 		t.Fatal("demo leaked into live archive")
 	}
 	mux := dashboardRoutes(&App{r: r}, s, true, c)
-	for path, markers := range map[string][]string{"/": {"id=\"liquidity\"", "data-persist-open", "data-diagram=\"zone\"", "id=\"watchrows\"", "Spot to trigger"}, "/api/fragment": {"id=\"watchrows\"", "id=\"liqrows\"", "id=\"scanmeta\""}, "/browse?symbol=خودرو": {"ARCHIVE ONLY", "polyline points=", "800", "Option chain", "All recorded instruments", "data-title=\"Source / time\""}, "/web/ui.js": {"localStorage", "/api/fragment", "replaceChildren"}, "/web/style.css": {"position:sticky", "#tooltip"}} {
+	for path, markers := range map[string][]string{"/live": {"id=\"liquidity\"", "data-persist-open", "data-diagram=\"zone\"", "id=\"watchrows\"", "Spot to trigger"}, "/api/fragment": {"id=\"watchrows\"", "id=\"liqrows\"", "id=\"scanmeta\""}, "/browse?symbol=خودرو": {"ARCHIVE ONLY", "polyline points=", "800", "Option chain", "All recorded instruments", "data-title=\"Source / time\""}, "/web/ui.js": {"localStorage", "/api/fragment", "replaceChildren"}, "/web/style.css": {"position:sticky", "#tooltip"}} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", path, nil)
 		mux.ServeHTTP(w, req)
@@ -74,4 +74,12 @@ func TestArchiveRoutes(t *testing.T) {
 			t.Fatal("full-page refresh returned")
 		}
 	}
+}
+
+func TestFourTabNavigation(t *testing.T){
+	var b strings.Builder
+	if err:=page.ExecuteTemplate(&b,"nav",nil);err!=nil{t.Fatal(err)}
+	s:=b.String()
+	if strings.Count(s,"<a ")!=4 {t.Fatal(s)}
+	for _,p:=range []string{"/research","/options","/mock","/alerts"}{if !strings.Contains(s,p){t.Fatal(p)}}
 }

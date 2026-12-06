@@ -1,5 +1,8 @@
 # TSE Watchdog — v0.8 research, validation and execution simulation
 
+### Four-tab workspace
+
+Shares, Options, Mock trading, Alerts. The root redirects to Shares. Advanced research, full contract matrices and existing tools remain available through contextual details/secondary links rather than navigation tabs. The new isolated mock account uses the configured portfolio value as starting cash, the most recently fetched board during the session, displayed bid/ask/depth and estimated fees; undated quotes are explicitly unverified. It does not modify existing actual or strict paper positions, infer exchange timestamps, settle expired options automatically, or send brokerage orders. Old mock trades remain in the ledger. Changing configured starting capital changes available mock cash.\n
 **Live-page recorded market panel:** the verified priority watchlist and fresh liquidity screen retain their strict quote checks. A separate auto-refreshing research-only panel displays up to 12 equities and 12 unexpired options even when the exchange board omits quote timestamps or active status. It ranks two-sided books first, then reported turnover and volume, displays original quote time and status, and exports its displayed observations separately. It does not feed signals, alerts or paper execution. Use `/options` for full contract ranking and entry ceilings.
 
 ### Market-wide options ranking

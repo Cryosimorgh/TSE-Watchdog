@@ -43,6 +43,7 @@ type LedgerData struct {
 	Positions     []Position
 	Signals       []SignalRecord
 	PaperOrders   []PaperOrder
+	MockLots []MockLot
 	PaperConsumed map[string]PaperDepth
 }
 type Ledger struct {
@@ -89,6 +90,7 @@ func copyLedger(d LedgerData) LedgerData {
 	x.Positions = append([]Position(nil), d.Positions...)
 	x.Signals = append([]SignalRecord(nil), d.Signals...)
 	x.PaperOrders = append([]PaperOrder(nil), d.PaperOrders...)
+	x.MockLots=append([]MockLot(nil),d.MockLots...)
 	x.PaperConsumed = make(map[string]PaperDepth, len(d.PaperConsumed))
 	for k, v := range d.PaperConsumed {
 		x.PaperConsumed[k] = v
