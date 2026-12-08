@@ -9,12 +9,23 @@ jobs:
   test-and-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
-      - name: Verify event commit was checked out
+      - name: Checkout exact event commit with matching Git object format
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) echo "Unsupported Git commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.x'
@@ -45,12 +56,23 @@ jobs:
   windows-native:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
-      - name: Verify event commit was checked out
+      - name: Checkout exact event commit with matching Git object format
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) echo "Unsupported Git commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.x'

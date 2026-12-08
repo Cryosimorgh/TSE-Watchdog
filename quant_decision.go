@@ -305,7 +305,9 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
   if row.Observed {r.Observed++}
   if row.Action=="BUY CANDIDATE" {
    // Data acquisition can consume the quote lifetime or end the session.
-   if !session(time.Now(),c)||row.QuoteAt.IsZero()||time.Since(row.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second {row.Action="WAIT";row.Reason="Scan elapsed beyond quote lifetime or session";row.Verified=false}
+   endCheck:=time.Now()
+   lo,_,_:=sessionBounds(endCheck,c);lt:=endCheck.In(tehran)
+   if !session(endCheck,c)||lt.Hour()*60+lt.Minute()>=lo+20||row.QuoteAt.IsZero()||time.Since(row.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second {row.Action="WAIT";row.Reason="Scan elapsed beyond quote lifetime or opening window";row.Verified=false}
   }
   if row.Action=="BUY CANDIDATE"||row.Action=="REPLAY PICK" {r.Qualified++}
   r.Rows=append(r.Rows,row)
@@ -344,7 +346,16 @@ func quantRoutes(mux *http.ServeMux,a *App,b *marketBrowser,store *Store,c Confi
   now:=time.Now()
   mode,day:="RECAP",quantDay(now,c)
   if !demo&&session(now,c) {mode,day="LIVE",scanDay(now)}
-  if cached.Mode==mode&&cached.Date==day&&time.Since(checked)<time.Minute&&req.URL.Query().Get("refresh")!="1" {return cached}
+  if cached.Mode==mode&&cached.Date==day&&time.Since(checked)<time.Minute&&req.URL.Query().Get("refresh")!="1" {
+   // Do not serve a cached BUY after its execution window or quote validity.
+   if mode!="LIVE" {return cached}
+   lo,_,_:=sessionBounds(now,c);lt:=now.In(tehran)
+   stale:=false
+   for _,row:=range cached.Rows {
+    if row.Action=="BUY CANDIDATE"&&(lt.Hour()*60+lt.Minute()>=lo+20||row.QuoteAt.IsZero()||now.Sub(row.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second) {stale=true;break}
+   }
+   if !stale {return cached}
+  }
   ctx,cancel:=context.WithTimeout(req.Context(),90*time.Second);defer cancel()
   cached=quantScan(ctx,a,b,store,c,demo,now);checked=time.Now()
   return cached
