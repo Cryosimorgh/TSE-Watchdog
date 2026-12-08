@@ -42,6 +42,7 @@ type quantRow struct {
  FrozenSharpe float64
  FrozenHasSharpe bool
  FrozenVersion string
+ Experiment abExperiment
 }
 type quantReport struct {
  Version, Mode, Date, Source, Warning string
@@ -51,6 +52,7 @@ type quantReport struct {
  BoardCount, Eligible, Attempted, Modeled, Validated, Qualified, Observed, FrozenCount int
  Rows, Hindsight []quantRow
  ReplayEvaluation, FrozenEvaluation quantAssessment
+ Experiment abSummary
 }
 
 type quantAssessment struct {
@@ -346,6 +348,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
      }
     }
     row:=quantEvaluate(q,bars,r.Date,c,r.At,!liveMode)
+    row.Experiment=abEvaluate(q,bars,r.Date,c,!liveMode,row)
     if liveMode {
      lo,_,_:=sessionBounds(r.At,c);lt:=r.At.In(tehran)
      openingWindow:=lt.Hour()*60+lt.Minute()<lo+20
@@ -372,6 +375,10 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
    row.FrozenVersion=frozen.Version;row.FrozenSharpe=z.Sharpe;row.FrozenHasSharpe=z.HasSharpe
    row.FrozenActual=100*(row.ActualExit*(1-quantSlip)*(1-frozen.FeeRate)/(z.Entry*(1+frozen.FeeRate))-1)
    row.FrozenErrorPP=row.FrozenActual-z.Expected;r.FrozenCount++
+   if z.Experiment.Ready&&z.Experiment.Version==quantExperimentVersion {
+    row.Experiment.HasFrozen=true;row.Experiment.FrozenScore=z.Experiment.Score;row.Experiment.FrozenExpected=z.Experiment.Expected
+    row.Experiment.FrozenActualPP=row.FrozenActual;row.Experiment.FrozenErrorPP=row.FrozenActual-z.Experiment.Expected
+   }
   }
   if row.HasModel {r.Modeled++}
   if row.Validated {r.Validated++}
@@ -399,6 +406,12 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  actualRanks:=map[string]int{}
  for i:=range r.Hindsight {r.Hindsight[i].ActualRank=i+1;actualRanks[r.Hindsight[i].ID]=i+1}
  for i:=range r.Rows {r.Rows[i].ActualRank=actualRanks[r.Rows[i].ID]}
+ // Both rankings use the identical subset where both models are available.
+ matched:=[]int{}
+ for i:=range r.Rows {if r.Rows[i].HasModel&&r.Rows[i].Experiment.Ready {matched=append(matched,i);r.Rows[i].Experiment.RankA=len(matched)}}
+ sort.SliceStable(matched,func(i,j int)bool{a,b:=r.Rows[matched[i]],r.Rows[matched[j]];if a.Experiment.Score==b.Experiment.Score {return a.ID<b.ID};return a.Experiment.Score>b.Experiment.Score})
+ for i,j:=range matched {r.Rows[j].Experiment.RankB=i+1}
+ r.Experiment=abSummarize(r.Rows)
  if !liveMode {r.ReplayEvaluation=assessQuant(r.Rows,false);r.FrozenEvaluation=assessQuant(r.Rows,true)}
  if liveMode {
   if !session(time.Now(),c)||scanDay(time.Now())!=r.Date {r.Warning+="Session ended during scan; no forecast frozen. "} else if e:=quantFreeze(a,r);e!=nil {r.Warning+="Forecast archive write failed: "+e.Error()+". "}

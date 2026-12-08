@@ -11,3 +11,7 @@ Portable CI is expected to run on branch push. Live data and browser behavior mu
 ## v2 — Sharpe-aware optimization
 
 Per-session forecast Sharpe = (expected net return − configured cash benchmark) / sample standard deviation of modeled net returns. The ranking objective in return units is excess return − 0.5×worst-tail loss − 1.96×standard error − QuantSharpeWeight×volatility. The entry ceiling solves the same equation. Default weight is 0.25; default QuantRiskFreePerSession is 0 (zero-return cash benchmark, not an asserted Iranian risk-free yield). Both are editable in config and validated; no annualization. Walk-forward Sharpe uses chronological test-session strategy returns including zero-return no-trade sessions; positive defined test Sharpe and defined model Sharpe are required alongside existing validation gates. Zero variance/insufficient observations yield unavailable, not infinity. v1 frozen predictions remain readable with original model version and no fabricated Sharpe. This does not implement cross-asset covariance or portfolio-level Sharpe optimization.
+
+## Research shadow experiment
+
+See [RESEARCH-AB.md](RESEARCH-AB.md). A remains unchanged; B adds prior momentum/reversal, volatility and liquidity proxies on paired historical dates, with saved shadow forecasts and performance comparison on /opportunities and its JSON API.
