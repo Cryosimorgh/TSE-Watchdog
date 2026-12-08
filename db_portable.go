@@ -208,3 +208,22 @@ func (s *Store) previous(demo bool) []Quote {
 	return append([]Quote(nil), s.latest[i]...)
 }
 func (s *Store) close() {}
+
+
+// Read the first indexed session snapshot without decoding later boards.
+func (s *Store) quantOpeningArchive(day string,demo bool)([]SavedScan,error) {
+ s.mu.Lock();defer s.mu.Unlock()
+ if _,e:=time.ParseInLocation("2006-01-02",day,tehran);e!=nil{return nil,e}
+ i:=0;if demo{i=1}
+ offsets:=s.index[fmt.Sprintf("%d:%s",i,day)]
+ if len(offsets)==0{return nil,nil}
+ f,e:=os.Open(s.path);if e!=nil{return nil,e};defer f.Close()
+ info,e:=f.Stat();if e!=nil||info.Size()!=s.end{return nil,fmt.Errorf("archive changed externally; restart to rebuild index")}
+ off:=offsets[0]
+ b:=make([]byte,off.Length)
+ if _,e=f.ReadAt(b,off.At);e!=nil{return nil,e}
+ var x SavedScan
+ if e=json.Unmarshal(b,&x);e!=nil{return nil,e}
+ if x.Snapshot.Demo!=demo||scanDay(x.Report.At)!=day{return nil,fmt.Errorf("archive index mismatch")}
+ return []SavedScan{x},nil
+}

@@ -28,8 +28,8 @@ type quantEstimate struct {
 }
 type quantRow struct {
  ID, Symbol, Kind, Action, Reason string
- At time.Time
- Entry, MaxBuy, Target, Adverse, Expected, Score, TailLoss, StressLoss float64
+ At, QuoteAt, Expiry time.Time
+ Entry, MaxBuy, Target, Adverse, Upper, Expected, Score, TailLoss, StressLoss float64
  Quantity, Multiplier, CapitalToman, RiskToman float64
  Samples, Tests, TestTrades, PredictedRank, ActualRank int
  MAE, BaselineMAE, TestNet float64
@@ -41,6 +41,7 @@ type quantRow struct {
 type quantReport struct {
  Version, Mode, Date, Source, Warning string
  At time.Time
+ FeeRate float64
  Demo, Partial bool
  BoardCount, Eligible, Attempted, Modeled, Validated, Qualified, Observed, FrozenCount int
  Rows, Hindsight []quantRow
@@ -120,7 +121,7 @@ func quantValidate(samples []quantSample,fee float64)(tests,trades int,mae,basel
  return
 }
 func quantEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap bool) quantRow {
- r:=quantRow{ID:q.ID,Symbol:q.Symbol,Kind:q.Kind,At:at,Action:"INSUFFICIENT",Reason:"Missing valid dated opening price or training history",Multiplier:1}
+ r:=quantRow{ID:q.ID,Symbol:q.Symbol,Kind:q.Kind,At:at,QuoteAt:q.AsOf,Expiry:q.Expiry,Action:"INSUFFICIENT",Reason:"Missing valid dated opening price or training history",Multiplier:1}
  if q.Kind!="share" {
   if !validPrice(q.Multiplier)||q.Expiry.IsZero()||scanDay(q.Expiry)<=day {r.Reason="Missing contract terms or expiry on/before session";return r}
   r.Multiplier=q.Multiplier
@@ -145,7 +146,7 @@ func quantEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap
  r.Validated=r.Tests>=quantMinTest&&r.TestTrades>=10&&r.MAE<=r.BaselineMAE&&r.TestNet>0
  expected,score,tail,maxBuy:=quantEdge(e,opening,entry,c.FeeRate)
  r.Expected=100*expected;r.Score=10000*score;r.TailLoss=100*tail;r.MaxBuy=maxBuy
- r.Target=opening*e.Mean;r.Adverse=opening*e.Q10
+ r.Target=opening*e.Mean;r.Adverse=opening*e.Q10;r.Upper=opening*e.Q90
  // Long options are sized for full-premium loss; for shares a minimum 10%
  // stress loss or twice estimated tail loss is used, capped at full cost.
  stress:=math.Min(1,math.Max(.10,2*tail))
@@ -160,7 +161,7 @@ func quantEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap
  if r.Observed {r.ErrorPP=r.ActualReturn-r.Expected}
  r.Action="AVOID";r.Reason="Non-positive conservative modeled edge"
  if score>0 {
-  r.Action="WAIT";r.Reason="Positive modeled edge, but execution and validation gates must pass"
+  r.Action="WAIT";r.Reason="Wait for entry at or below maximum buy price with verified liquidity"
  }
  if !r.Validated {r.Action="RESEARCH";r.Reason="Walk-forward diagnostic did not clear sample, baseline and net-return gates"}
  if q.Kind!="share" {r.Action="RESEARCH";r.Reason="Exact-contract premium model only; expiry/IV/settlement and option-specific prospective validation required"}
@@ -203,12 +204,12 @@ func quantReadFrozen(a *App,day string)(quantReport,error) {
  if e!=nil{return r,e}
  defer f.Close()
  if e=json.NewDecoder(f).Decode(&r);e!=nil{return quantReport{},e}
- if r.Version!=quantVersion||r.Date!=day||r.Mode!="LIVE"||r.Demo||scanDay(r.At)!=day {return quantReport{},fmt.Errorf("invalid frozen forecast")}
+ if r.Version!=quantVersion||r.Date!=day||r.Mode!="LIVE"||r.Demo||scanDay(r.At)!=day||r.FeeRate<0||r.FeeRate>=.1 {return quantReport{},fmt.Errorf("invalid frozen forecast")}
  return r,nil
 }
 
 func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config,demo bool,now time.Time) quantReport {
- r:=quantReport{Version:quantVersion,At:now,Demo:demo,Mode:"RECAP",Date:quantDay(now,c),Source:"Daily open/last proxies; not executable prices"}
+ r:=quantReport{Version:quantVersion,At:now,Demo:demo,Mode:"RECAP",Date:quantDay(now,c),FeeRate:c.FeeRate,Source:"Daily open/last proxies; not executable prices"}
  if demo {r.Warning="Synthetic fixture data; not live market evidence. "}
  liveMode:=!demo&&session(now,c)
  if liveMode {r.Mode="LIVE";r.Date=scanDay(now);r.Source="Provider board + dated histories; opening-to-close model"}
@@ -219,8 +220,9 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  if !liveMode {
   // Prefer the actual historical session universe, not today's survivors.
   if store!=nil&&!demo {
-   scans,e:=store.archive(r.Date,false,500)
-   if e==nil&&len(scans)>0 {board=scans[len(scans)-1].Snapshot;r.Source+="; earliest available archived board (bounded 500 snapshots)"}
+   scans,e:=store.quantOpeningArchive(r.Date,false)
+   if e==nil&&len(scans)>0 {board=scans[0].Snapshot;r.Source+="; first recorded session board"}
+   if e!=nil {r.Warning+="Session archive unavailable: "+e.Error()+". "}
   }
   if len(board.Quotes)==0 {
    board,_,_=b.latest(ctx,c,store)
@@ -245,7 +247,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  for _,q:=range board.Quotes {add(q)}
  // Frozen symbols absent from a subsequent board still require outcome review.
  // Shares can be resolved by exact ID; missing option terms remain unavailable.
- for _,x:=range frozen.Rows {if x.Kind=="share" {add(Quote{ID:x.ID,Symbol:x.Symbol,Kind:x.Kind})}}
+ for _,x:=range frozen.Rows {add(Quote{ID:x.ID,Symbol:x.Symbol,Kind:x.Kind,Expiry:x.Expiry,Multiplier:x.Multiplier})}
  close(jobs)
  type result struct {row quantRow;err bool}
  results:=make(chan result,r.Eligible)
@@ -258,14 +260,25 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
     if ctx.Err()!=nil {continue}
     bars,e:=b.history(ctx,q.Symbol,q.ID)
     if e!=nil {results<-result{err:true};continue}
+    verified:=false
+    if liveMode&&q.Active&&fresh(q,r.At,c)&&spread(q)<=5 {
+     for _,x:=range secondary {
+      if x.ID!=q.ID||!corroborate(q,[]Quote{x},r.At,c) {continue}
+      verified=true
+      // Conservative execution inputs: more expensive ask, lower displayed
+      // depth, and older exchange timestamp, not the more favorable feed.
+      q.Ask=math.Max(q.Ask,x.Ask);q.Bid=math.Min(q.Bid,x.Bid)
+      q.AskSize=math.Min(q.AskSize,x.AskSize)
+      if x.AsOf.Before(q.AsOf) {q.AsOf=x.AsOf}
+      break
+     }
+    }
     row:=quantEvaluate(q,bars,r.Date,c,r.At,!liveMode)
     if liveMode {
      lo,_,_:=sessionBounds(r.At,c);lt:=r.At.In(tehran)
      openingWindow:=lt.Hour()*60+lt.Minute()<lo+20
      // A strict verification gate is separate from the numerical forecast.
-     exact:=[]Quote{}
-     for _,x:=range secondary {if x.ID==q.ID {exact=append(exact,x)}}
-     row.Verified=q.Active&&fresh(q,r.At,c)&&spread(q)<=5&&corroborate(q,exact,r.At,c)
+     row.Verified=verified&&spread(q)<=5
      if row.Validated&&row.Score>0&&q.Kind=="share" {
       if row.Verified&&openingWindow&&row.Quantity>0&&q.Ask<=row.MaxBuy {row.Action="BUY CANDIDATE";row.Reason="Positive edge, opening window, fresh corroborated book; manual execution only"}
       if !openingWindow {row.Reason="Model validated for opening entries only; wait for next session"}
@@ -284,7 +297,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
   row:=x.row
   if z,ok:=frozenByID[row.ID];ok&&row.Observed&&validPrice(z.Entry) {
    row.Frozen=true;row.FrozenScore=z.Score;row.FrozenExpected=z.Expected;row.FrozenEntry=z.Entry
-   row.FrozenActual=100*(row.ActualExit*(1-quantSlip)*(1-c.FeeRate)/(z.Entry*(1+c.FeeRate))-1)
+   row.FrozenActual=100*(row.ActualExit*(1-quantSlip)*(1-frozen.FeeRate)/(z.Entry*(1+frozen.FeeRate))-1)
    row.FrozenErrorPP=row.FrozenActual-z.Expected;r.FrozenCount++
   }
   if row.HasModel {r.Modeled++}
@@ -292,7 +305,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
   if row.Observed {r.Observed++}
   if row.Action=="BUY CANDIDATE" {
    // Data acquisition can consume the quote lifetime or end the session.
-   if !session(time.Now(),c)||time.Since(row.At)>time.Duration(c.MaxAgeSeconds)*time.Second {row.Action="WAIT";row.Reason="Scan elapsed beyond quote lifetime or session";row.Verified=false}
+   if !session(time.Now(),c)||row.QuoteAt.IsZero()||time.Since(row.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second {row.Action="WAIT";row.Reason="Scan elapsed beyond quote lifetime or session";row.Verified=false}
   }
   if row.Action=="BUY CANDIDATE"||row.Action=="REPLAY PICK" {r.Qualified++}
   r.Rows=append(r.Rows,row)
@@ -317,6 +330,11 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  return r
 }
 
+type quantChartData struct {
+ Mode, Date string
+ Plan quantRow
+ Bars []dailyBar
+}
 func quantRoutes(mux *http.ServeMux,a *App,b *marketBrowser,store *Store,c Config,demo bool) {
  var mu sync.Mutex
  var cached quantReport
@@ -335,6 +353,28 @@ func quantRoutes(mux *http.ServeMux,a *App,b *marketBrowser,store *Store,c Confi
   if req.Method!="GET" {http.Error(w,"GET only",405);return}
   r:=getReport(req);w.Header().Set("Content-Type","text/html; charset=utf-8");w.Header().Set("Cache-Control","no-store")
   if e:=page.ExecuteTemplate(w,"opportunities.html",r);e!=nil {fmt.Printf("opportunities render: %v\n",e)}
+ })
+ mux.HandleFunc("/api/opportunity-chart",func(w http.ResponseWriter,req *http.Request){
+  if req.Method!="GET" {http.Error(w,"GET only",405);return}
+  id:=req.URL.Query().Get("id")
+  if !validCode(id) {http.Error(w,"Invalid instrument ID",400);return}
+  mu.Lock()
+  date,mode:=cached.Date,cached.Mode
+  var row quantRow
+  for _,x:=range cached.Rows {if x.ID==id {row=x;break}}
+  mu.Unlock()
+  if row.ID=="" {http.Error(w,"Recompute opportunities before viewing this instrument",404);return}
+  ctx,cancel:=context.WithTimeout(req.Context(),15*time.Second);defer cancel()
+  raw,e:=b.history(ctx,row.Symbol,row.ID)
+  if e!=nil {http.Error(w,"Daily price history unavailable",502);return}
+  bars:=[]dailyBar{}
+  for _,x:=range raw {
+   if quantBarOK(x)&&(x.Date<date||mode=="RECAP"&&x.Date==date) {bars=append(bars,x)}
+  }
+  sort.Slice(bars,func(i,j int)bool{return bars[i].Date<bars[j].Date})
+  if len(bars)>45 {bars=bars[len(bars)-45:]}
+  w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store")
+  _=json.NewEncoder(w).Encode(quantChartData{Mode:mode,Date:date,Plan:row,Bars:bars})
  })
  mux.HandleFunc("/api/opportunities",func(w http.ResponseWriter,req *http.Request){
   if req.Method!="GET" {http.Error(w,"GET only",405);return}

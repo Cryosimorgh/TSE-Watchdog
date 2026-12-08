@@ -65,7 +65,7 @@ func (b *marketBrowser) history(ctx context.Context, symbol, id string) ([]daily
 		}
 	}
 	b.histMu.Lock()
-	if b.hist == nil || len(b.hist) > 512 {
+	if b.hist == nil || len(b.hist) > 8192 {
 		b.hist = map[string]cachedBars{}
 	}
 	b.hist[id] = cachedBars{time.Now(), bars}

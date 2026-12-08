@@ -117,3 +117,19 @@ func (s *Store) archive(day string, demo bool, limit int) ([]SavedScan, error) {
 	}
 	return out, rows.Err()
 }
+
+
+// Read one opening snapshot without decoding the entire day's market boards.
+func (s *Store) quantOpeningArchive(day string,demo bool)([]SavedScan,error) {
+ start,e:=time.ParseInLocation("2006-01-02",day,tehran)
+ if e!=nil{return nil,e}
+ d:=0;if demo{d=1}
+ var x SavedScan
+ var a,b string
+ e=s.db.QueryRow("SELECT id,snapshot,report FROM scans WHERE demo=? AND json_array_length(snapshot, '$.Quotes') > 0 AND julianday(at)>=julianday(?) AND julianday(at)<julianday(?) ORDER BY id ASC LIMIT 1",d,start.UTC().Format(time.RFC3339),start.AddDate(0,0,1).UTC().Format(time.RFC3339)).Scan(&x.ID,&a,&b)
+ if e==sql.ErrNoRows{return nil,nil}
+ if e!=nil{return nil,e}
+ if e=json.Unmarshal([]byte(a),&x.Snapshot);e!=nil{return nil,e}
+ if e=json.Unmarshal([]byte(b),&x.Report);e!=nil{return nil,e}
+ return []SavedScan{x},nil
+}
