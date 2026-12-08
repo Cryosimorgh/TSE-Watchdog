@@ -1,0 +1,344 @@
+package main
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "math"
+ "net/http"
+ "os"
+ "sort"
+ "sync"
+ "time"
+)
+
+// Opening-to-last research model. All price inputs and outputs are IRR per unit.
+// A positive score is a conservative modeled edge in basis points, not a
+// probability, a broker fill, or a guarantee of profitability.
+const quantVersion = "opening-edge-v1"
+const quantSlip = 0.001
+const quantMinTrain = 60
+const quantMinTest = 30
+
+type quantSample struct { gap, ratio float64 }
+type quantEstimate struct {
+ Mean, Tail, SE, Q10, Q90 float64
+ Samples int
+}
+type quantRow struct {
+ ID, Symbol, Kind, Action, Reason string
+ At time.Time
+ Entry, MaxBuy, Target, Adverse, Expected, Score, TailLoss, StressLoss float64
+ Quantity, Multiplier, CapitalToman, RiskToman float64
+ Samples, Tests, TestTrades, PredictedRank, ActualRank int
+ MAE, BaselineMAE, TestNet float64
+ Validated, Verified, Observed, HasModel, HasEntry bool
+ ActualExit, ActualReturn, ErrorPP float64
+ Frozen bool
+ FrozenScore, FrozenExpected, FrozenEntry, FrozenErrorPP, FrozenActual float64
+}
+type quantReport struct {
+ Version, Mode, Date, Source, Warning string
+ At time.Time
+ Demo, Partial bool
+ BoardCount, Eligible, Attempted, Modeled, Validated, Qualified, Observed, FrozenCount int
+ Rows, Hindsight []quantRow
+}
+
+func quantBarOK(b dailyBar) bool {
+ return !b.NoTrades && validPrice(b.Open) && validPrice(b.Last) &&
+ validPrice(b.Close) && validPrice(b.Low) && validPrice(b.High) &&
+ b.Low <= b.Open && b.Open <= b.High && b.Low <= b.Last && b.Last <= b.High
+}
+func quantSamples(raw []dailyBar, day string) ([]quantSample, dailyBar, dailyBar) {
+ bars:=append([]dailyBar(nil),raw...)
+ sort.Slice(bars,func(i,j int)bool{return bars[i].Date<bars[j].Date})
+ var samples []quantSample
+ var prev, target dailyBar
+ seen:=map[string]bool{}
+ for _,b:=range bars {
+  if b.Date>day {break}
+  if seen[b.Date] {continue}
+  seen[b.Date]=true
+  if b.Date==day {target=b;break}
+  if !quantBarOK(b) {prev=dailyBar{};continue}
+  if validPrice(prev.Close) {
+   gap:=b.Open/prev.Close-1
+   if math.Abs(gap)<=.25 {samples=append(samples,quantSample{gap,b.Last/b.Open})}
+  }
+  prev=b
+ }
+ return samples,prev,target
+}
+func quantPredict(samples []quantSample,gap float64) quantEstimate {
+ if len(samples)<quantMinTrain || math.Abs(gap)>.25 {return quantEstimate{}}
+ if len(samples)>180 {samples=samples[len(samples)-180:]}
+ near:=append([]quantSample(nil),samples...)
+ sort.SliceStable(near,func(i,j int)bool{return math.Abs(near[i].gap-gap)<math.Abs(near[j].gap-gap)})
+ if len(near)>60 {near=near[:60]}
+ ratios:=make([]float64,len(near))
+ var sum float64
+ for i,s:=range near {ratios[i]=s.ratio;sum+=s.ratio}
+ mean:=sum/float64(len(ratios))
+ var ss float64
+ for _,v:=range ratios {ss+=(v-mean)*(v-mean)}
+ sort.Float64s(ratios)
+ n:=int(math.Ceil(.05*float64(len(ratios))))
+ var tail float64
+ for _,v:=range ratios[:n] {tail+=v}
+ return quantEstimate{Mean:mean,Tail:tail/float64(n),SE:math.Sqrt(ss/float64(len(ratios)-1)/float64(len(ratios))),Q10:ratios[int(.1*float64(len(ratios)-1))],Q90:ratios[int(.9*float64(len(ratios)-1))],Samples:len(ratios)}
+}
+func quantEdge(e quantEstimate,open,entry,fee float64)(expected,score,tailLoss,maxBuy float64) {
+ if e.Samples==0 || !validPrice(open) || !validPrice(entry) {return}
+ factor:=open*(1-quantSlip)*(1-fee)
+ cost:=entry*(1+fee)
+ mean,tail,se:=e.Mean*factor,e.Tail*factor,e.SE*factor
+ expected=mean/cost-1
+ tailLoss=math.Max(0,1-tail/cost)
+ score=expected-.5*tailLoss-1.96*se/cost
+ ceiling:=mean-1.96*se
+ if ceiling>tail {ceiling=(ceiling+.5*tail)/1.5}
+ maxBuy=math.Max(0,math.Floor(ceiling/(1+fee)))
+ return
+}
+func quantValidate(samples []quantSample,fee float64)(tests,trades int,mae,baseline,net float64) {
+ start:=len(samples)-40
+ if start<quantMinTrain {start=quantMinTrain}
+ for i:=start;i<len(samples);i++ {
+  s:=samples[i]
+  e:=quantPredict(samples[:i],s.gap)
+  if e.Samples==0 {continue}
+  tests++
+  mae+=math.Abs(e.Mean-s.ratio)
+  baseline+=math.Abs(1-s.ratio)
+  _,score,_,_:=quantEdge(e,1,1+quantSlip,fee)
+  if score>0 {trades++;net+=s.ratio*(1-quantSlip)*(1-fee)/((1+quantSlip)*(1+fee))-1}
+ }
+ if tests>0 {mae/=float64(tests);baseline/=float64(tests)}
+ if trades>0 {net/=float64(trades)}
+ return
+}
+func quantEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap bool) quantRow {
+ r:=quantRow{ID:q.ID,Symbol:q.Symbol,Kind:q.Kind,At:at,Action:"INSUFFICIENT",Reason:"Missing valid dated opening price or training history",Multiplier:1}
+ if q.Kind!="share" {
+  if !validPrice(q.Multiplier)||q.Expiry.IsZero()||scanDay(q.Expiry)<=day {r.Reason="Missing contract terms or expiry on/before session";return r}
+  r.Multiplier=q.Multiplier
+ }
+ samples,prev,target:=quantSamples(raw,day)
+ opening,entry:=q.Open,q.Ask
+ if recap {opening=target.Open;entry=opening*(1+quantSlip)}
+ if recap && quantBarOK(target) {
+  r.HasEntry=true;r.Entry=entry;r.ActualExit=target.Last
+  r.Observed=true;r.ActualReturn=100*(target.Last*(1-quantSlip)*(1-c.FeeRate)/(entry*(1+c.FeeRate))-1)
+ }
+ if !validPrice(opening)||!validPrice(prev.Close)||!validPrice(entry) {return r}
+ r.HasEntry=true;r.Entry=entry
+ // For a live session only use the explicitly supplied previous close if it
+ // agrees with the last daily observation; never train on today's final bar.
+ if !recap && (!validPrice(q.Prev)||math.Abs(q.Prev/prev.Close-1)>.01) {r.Reason="Previous daily close and board reference disagree";return r}
+ e:=quantPredict(samples,opening/prev.Close-1)
+ if e.Samples==0 {return r}
+ r.HasModel=true;r.Samples=e.Samples
+ r.Tests,r.TestTrades,r.MAE,r.BaselineMAE,r.TestNet=quantValidate(samples,c.FeeRate)
+ r.MAE*=100;r.BaselineMAE*=100;r.TestNet*=100
+ r.Validated=r.Tests>=quantMinTest&&r.TestTrades>=10&&r.MAE<=r.BaselineMAE&&r.TestNet>0
+ expected,score,tail,maxBuy:=quantEdge(e,opening,entry,c.FeeRate)
+ r.Expected=100*expected;r.Score=10000*score;r.TailLoss=100*tail;r.MaxBuy=maxBuy
+ r.Target=opening*e.Mean;r.Adverse=opening*e.Q10
+ // Long options are sized for full-premium loss; for shares a minimum 10%
+ // stress loss or twice estimated tail loss is used, capped at full cost.
+ stress:=math.Min(1,math.Max(.10,2*tail))
+ if q.Kind!="share" {stress=1}
+ r.StressLoss=100*stress
+ unitCost:=entry*(1+c.FeeRate)*r.Multiplier/10
+ if validPrice(unitCost) {
+  qty:=math.Floor(math.Min(.10*c.PortfolioToman/unitCost,c.PortfolioToman*c.RiskFraction/(unitCost*stress)))
+  if !recap {qty=math.Min(qty,math.Floor(math.Max(0,q.AskSize)*.10))}
+  r.Quantity=math.Max(0,qty);r.CapitalToman=r.Quantity*unitCost;r.RiskToman=r.CapitalToman*stress
+ }
+ if r.Observed {r.ErrorPP=r.ActualReturn-r.Expected}
+ r.Action="AVOID";r.Reason="Non-positive conservative modeled edge"
+ if score>0 {
+  r.Action="WAIT";r.Reason="Positive modeled edge, but execution and validation gates must pass"
+ }
+ if !r.Validated {r.Action="RESEARCH";r.Reason="Walk-forward diagnostic did not clear sample, baseline and net-return gates"}
+ if q.Kind!="share" {r.Action="RESEARCH";r.Reason="Exact-contract premium model only; expiry/IV/settlement and option-specific prospective validation required"}
+ if recap && r.Validated && score>0 && q.Kind=="share" {r.Action="REPLAY PICK";r.Reason="Opening-price proxy; not an actual order or archived prediction"}
+ return r
+}
+
+func quantDay(now time.Time,c Config)string {
+ n:=now.In(tehran)
+ for i:=0;i<370;i++ {
+  _,end,open:=sessionBounds(n,c)
+  if open&&(i>0||n.Hour()*60+n.Minute()>=end) {return scanDay(n)}
+  n=n.AddDate(0,0,-1)
+ }
+ return ""
+}
+
+func quantFrozenPath(a *App,day string)string {
+ if a==nil||a.ledger==nil||a.ledger.path==""||day=="" {return ""}
+ return a.ledger.path+".quant-"+day+".json"
+}
+func quantFreeze(a *App,r quantReport)error {
+ path:=quantFrozenPath(a,r.Date)
+ if path==""||r.Demo||r.Mode!="LIVE"||r.Modeled==0 {return nil}
+ // First completed request with a model is immutable. Never replace a
+ // historical score with one computed after outcomes were available.
+ f,e:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
+ if errors.Is(e,os.ErrExist) {return nil}
+ if e!=nil {return e}
+ defer f.Close()
+ if e=json.NewEncoder(f).Encode(r);e!=nil {return e}
+ return f.Sync()
+}
+func quantReadFrozen(a *App,day string)(quantReport,error) {
+ var r quantReport
+ path:=quantFrozenPath(a,day)
+ if path=="" {return r,nil}
+ f,e:=os.Open(path)
+ if errors.Is(e,os.ErrNotExist) {return r,nil}
+ if e!=nil{return r,e}
+ defer f.Close()
+ if e=json.NewDecoder(f).Decode(&r);e!=nil{return quantReport{},e}
+ if r.Version!=quantVersion||r.Date!=day||r.Mode!="LIVE"||r.Demo||scanDay(r.At)!=day {return quantReport{},fmt.Errorf("invalid frozen forecast")}
+ return r,nil
+}
+
+func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config,demo bool,now time.Time) quantReport {
+ r:=quantReport{Version:quantVersion,At:now,Demo:demo,Mode:"RECAP",Date:quantDay(now,c),Source:"Daily open/last proxies; not executable prices"}
+ if demo {r.Warning="Synthetic fixture data; not live market evidence. "}
+ liveMode:=!demo&&session(now,c)
+ if liveMode {r.Mode="LIVE";r.Date=scanDay(now);r.Source="Provider board + dated histories; opening-to-close model"}
+ if r.Date=="" {r.Warning+="No completed configured session.";return r}
+ var board Snapshot
+ var secondary []Quote
+ if liveMode {board,secondary=b.load(ctx,c);r.At=time.Now()}
+ if !liveMode {
+  // Prefer the actual historical session universe, not today's survivors.
+  if store!=nil&&!demo {
+   scans,e:=store.archive(r.Date,false,500)
+   if e==nil&&len(scans)>0 {board=scans[len(scans)-1].Snapshot;r.Source+="; earliest available archived board (bounded 500 snapshots)"}
+  }
+  if len(board.Quotes)==0 {
+   board,_,_=b.latest(ctx,c,store)
+   r.Source+="; current catalog membership proxy (survivorship bias)"
+  }
+ }
+ if len(board.Quotes)==0 {r.Warning+="No provider or archive board. ";return r}
+ r.BoardCount=len(board.Quotes)
+ var frozen quantReport
+ if !liveMode&&!demo {
+  var e error
+  frozen,e=quantReadFrozen(a,r.Date)
+  if e!=nil {r.Warning+="Frozen forecast unavailable: "+e.Error()+". "}
+  if len(frozen.Rows)==0 {r.Warning+="No prospectively saved forecast for this date; replay scores are retrospective only. "}
+ }
+ jobs:=make(chan Quote,len(board.Quotes)+len(frozen.Rows))
+ seen:=map[string]bool{}
+ add:=func(q Quote) {
+  if !validCode(q.ID)||seen[q.ID]||(q.Kind!="share"&&q.Kind!="call"&&q.Kind!="put"){return}
+  seen[q.ID]=true;jobs<-q;r.Eligible++
+ }
+ for _,q:=range board.Quotes {add(q)}
+ // Frozen symbols absent from a subsequent board still require outcome review.
+ // Shares can be resolved by exact ID; missing option terms remain unavailable.
+ for _,x:=range frozen.Rows {if x.Kind=="share" {add(Quote{ID:x.ID,Symbol:x.Symbol,Kind:x.Kind})}}
+ close(jobs)
+ type result struct {row quantRow;err bool}
+ results:=make(chan result,r.Eligible)
+ workers:=c.ScoutWorkers;if workers<1||workers>8 {workers=4}
+ var wg sync.WaitGroup
+ for i:=0;i<workers;i++ {
+  wg.Add(1);go func(){
+   defer wg.Done()
+   for q:=range jobs {
+    if ctx.Err()!=nil {continue}
+    bars,e:=b.history(ctx,q.Symbol,q.ID)
+    if e!=nil {results<-result{err:true};continue}
+    row:=quantEvaluate(q,bars,r.Date,c,r.At,!liveMode)
+    if liveMode {
+     lo,_,_:=sessionBounds(r.At,c);lt:=r.At.In(tehran)
+     openingWindow:=lt.Hour()*60+lt.Minute()<lo+20
+     // A strict verification gate is separate from the numerical forecast.
+     exact:=[]Quote{}
+     for _,x:=range secondary {if x.ID==q.ID {exact=append(exact,x)}}
+     row.Verified=q.Active&&fresh(q,r.At,c)&&spread(q)<=5&&corroborate(q,exact,r.At,c)
+     if row.Validated&&row.Score>0&&q.Kind=="share" {
+      if row.Verified&&openingWindow&&row.Quantity>0&&q.Ask<=row.MaxBuy {row.Action="BUY CANDIDATE";row.Reason="Positive edge, opening window, fresh corroborated book; manual execution only"}
+      if !openingWindow {row.Reason="Model validated for opening entries only; wait for next session"}
+     }
+    }
+    results<-result{row:row}
+   }
+  }()
+ }
+ wg.Wait();close(results)
+ frozenByID:=map[string]quantRow{}
+ for _,x:=range frozen.Rows {if x.HasModel {frozenByID[x.ID]=x}}
+ for x:=range results {
+  r.Attempted++
+  if x.err {continue}
+  row:=x.row
+  if z,ok:=frozenByID[row.ID];ok&&row.Observed&&validPrice(z.Entry) {
+   row.Frozen=true;row.FrozenScore=z.Score;row.FrozenExpected=z.Expected;row.FrozenEntry=z.Entry
+   row.FrozenActual=100*(row.ActualExit*(1-quantSlip)*(1-c.FeeRate)/(z.Entry*(1+c.FeeRate))-1)
+   row.FrozenErrorPP=row.FrozenActual-z.Expected;r.FrozenCount++
+  }
+  if row.HasModel {r.Modeled++}
+  if row.Validated {r.Validated++}
+  if row.Observed {r.Observed++}
+  if row.Action=="BUY CANDIDATE" {
+   // Data acquisition can consume the quote lifetime or end the session.
+   if !session(time.Now(),c)||time.Since(row.At)>time.Duration(c.MaxAgeSeconds)*time.Second {row.Action="WAIT";row.Reason="Scan elapsed beyond quote lifetime or session";row.Verified=false}
+  }
+  if row.Action=="BUY CANDIDATE"||row.Action=="REPLAY PICK" {r.Qualified++}
+  r.Rows=append(r.Rows,row)
+ }
+ r.Partial=r.Attempted<r.Eligible||len(r.Rows)<r.Attempted
+ if r.Partial {r.Warning+="History coverage incomplete; ranking is not a full-market result. "}
+ sort.SliceStable(r.Rows,func(i,j int)bool{
+  a,b:=r.Rows[i],r.Rows[j]
+  if a.HasModel!=b.HasModel {return a.HasModel}
+  if a.Score!=b.Score {return a.Score>b.Score}
+  return a.ID<b.ID
+ })
+ rank:=0
+ for i:=range r.Rows {if r.Rows[i].HasModel {rank++;r.Rows[i].PredictedRank=rank};if r.Rows[i].Observed {r.Hindsight=append(r.Hindsight,r.Rows[i])}}
+ sort.SliceStable(r.Hindsight,func(i,j int)bool{if r.Hindsight[i].ActualReturn!=r.Hindsight[j].ActualReturn{return r.Hindsight[i].ActualReturn>r.Hindsight[j].ActualReturn};return r.Hindsight[i].ID<r.Hindsight[j].ID})
+ actualRanks:=map[string]int{}
+ for i:=range r.Hindsight {r.Hindsight[i].ActualRank=i+1;actualRanks[r.Hindsight[i].ID]=i+1}
+ for i:=range r.Rows {r.Rows[i].ActualRank=actualRanks[r.Rows[i].ID]}
+ if liveMode {
+  if !session(time.Now(),c)||scanDay(time.Now())!=r.Date {r.Warning+="Session ended during scan; no forecast frozen. "} else if e:=quantFreeze(a,r);e!=nil {r.Warning+="Forecast archive write failed: "+e.Error()+". "}
+ }
+ return r
+}
+
+func quantRoutes(mux *http.ServeMux,a *App,b *marketBrowser,store *Store,c Config,demo bool) {
+ var mu sync.Mutex
+ var cached quantReport
+ var checked time.Time
+ getReport:=func(req *http.Request)quantReport {
+  mu.Lock();defer mu.Unlock()
+  now:=time.Now()
+  mode,day:="RECAP",quantDay(now,c)
+  if !demo&&session(now,c) {mode,day="LIVE",scanDay(now)}
+  if cached.Mode==mode&&cached.Date==day&&time.Since(checked)<time.Minute&&req.URL.Query().Get("refresh")!="1" {return cached}
+  ctx,cancel:=context.WithTimeout(req.Context(),90*time.Second);defer cancel()
+  cached=quantScan(ctx,a,b,store,c,demo,now);checked=time.Now()
+  return cached
+ }
+ mux.HandleFunc("/opportunities",func(w http.ResponseWriter,req *http.Request){
+  if req.Method!="GET" {http.Error(w,"GET only",405);return}
+  r:=getReport(req);w.Header().Set("Content-Type","text/html; charset=utf-8");w.Header().Set("Cache-Control","no-store")
+  if e:=page.ExecuteTemplate(w,"opportunities.html",r);e!=nil {fmt.Printf("opportunities render: %v\n",e)}
+ })
+ mux.HandleFunc("/api/opportunities",func(w http.ResponseWriter,req *http.Request){
+  if req.Method!="GET" {http.Error(w,"GET only",405);return}
+  w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store")
+  _=json.NewEncoder(w).Encode(getReport(req))
+ })
+}

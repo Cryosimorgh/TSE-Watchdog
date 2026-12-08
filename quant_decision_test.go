@@ -1,0 +1,44 @@
+package main
+import (
+ "math"
+ "testing"
+ "time"
+)
+func TestQuantReplayNoLookahead(t *testing.T) {
+ var bars []dailyBar
+ start:=time.Date(2025,1,1,0,0,0,0,time.UTC)
+ for i:=0;i<130;i++ {
+  d:=start.AddDate(0,0,i).Format("2006-01-02")
+  bars=append(bars,dailyBar{Date:d,Open:100,Close:102,Last:102,High:103,Low:99,Volume:10000})
+ }
+ day:=bars[120].Date
+ q:=Quote{Symbol:"T",ID:"1",Kind:"share"}
+ c:=defaults()
+ a:=quantEvaluate(q,bars,day,c,start,true)
+ bars[120].Last=99;bars[120].Close=99
+ for i:=121;i<len(bars);i++ {bars[i].Last=1;bars[i].Close=1}
+ b:=quantEvaluate(q,bars,day,c,start,true)
+ if !a.HasModel||!b.HasModel||a.Score!=b.Score||a.Expected!=b.Expected||a.ActualReturn==b.ActualReturn {t.Fatalf("lookahead or no outcome: %+v %+v",a,b)}
+ if math.Abs(b.ErrorPP-(b.ActualReturn-b.Expected))>1e-9 {t.Fatal("wrong error")}
+}
+func TestQuantEdgeCeilingAndRisk(t *testing.T) {
+ e:=quantEstimate{Mean:1.05,Tail:.97,SE:.001,Samples:60}
+ _,s,_,cap:=quantEdge(e,10000,10000,.003)
+ if s<=0||cap<=10000 {t.Fatal(s,cap)}
+ _,s2,_,_:=quantEdge(e,10000,cap+1,.003)
+ if s2>=0 {t.Fatal("ceiling not conservative",s2)}
+}
+func TestQuantMissingHistoryStillShowsHindsight(t *testing.T) {
+ q:=Quote{ID:"1",Kind:"share"}
+ bars:=[]dailyBar{{Date:"2026-12-08",Open:100,Close:105,Last:105,High:106,Low:99,Volume:500}}
+ r:=quantEvaluate(q,bars,"2026-12-08",defaults(),time.Now(),true)
+ if r.HasModel||!r.Observed||r.ActualReturn<=0 {t.Fatalf("%+v",r)}
+}
+func TestQuantClosedSessionDate(t *testing.T) {
+ c:=defaults()
+ for _,x:=range []struct{at time.Time;want string}{
+  {time.Date(2026,12,8,15,0,0,0,tehran),"2026-12-08"},
+  {time.Date(2026,12,8,8,0,0,0,tehran),"2026-12-07"},
+  {time.Date(2026,12,11,15,0,0,0,tehran),"2026-12-09"},
+ } {if got:=quantDay(x.at,c);got!=x.want {t.Fatalf("%s want %s",got,x.want)}}
+}

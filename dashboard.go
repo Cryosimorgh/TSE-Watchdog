@@ -376,7 +376,7 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 			http.NotFound(w, r)
 			return
 		}
-		http.Redirect(w, r, "/research", http.StatusSeeOther)
+		http.Redirect(w, r, "/opportunities", http.StatusSeeOther)
 	})
 	mux.HandleFunc("/live", func(w http.ResponseWriter, r *http.Request) { render(w, "dashboard.html", a.report()) })
 	if a.ledger != nil { mux.HandleFunc("/mock", mockHandler(a,c)) }
@@ -426,6 +426,7 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 	}
 	intelligenceRoutes(mux, a.ledger, c)
 	labRoutes(mux, labBrowser, store, a.ledger, c)
+	quantRoutes(mux, a, labBrowser, store, c, demo)
 	mux.HandleFunc("/api/settings/config", configHandler(a.configPath, demo))
 	return mux
 }

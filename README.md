@@ -1,5 +1,7 @@
 # TSE Watchdog — v0.8 research, validation and execution simulation
 
+**Quantitative scanner and closed-market recap:** [opening-edge v1](QUANT-DECISIONS.md). The landing page is now `/opportunities`; previous research tools remain available.
+
 ### Four-tab workspace
 
 Shares, Options, Mock trading, Alerts. The root redirects to Shares. Advanced research, full contract matrices and existing tools remain available through contextual details/secondary links rather than navigation tabs. The new isolated mock account uses the configured portfolio value as starting cash, the most recently fetched board during the session, displayed bid/ask/depth and estimated fees; undated quotes are explicitly unverified. It does not modify existing actual or strict paper positions, infer exchange timestamps, settle expired options automatically, or send brokerage orders. Old mock trades remain in the ledger. Changing configured starting capital changes available mock cash.\n

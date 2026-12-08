@@ -84,9 +84,9 @@ func TestFourTabNavigation(t *testing.T){
 	for _,p:=range []string{"/research","/options","/mock","/alerts"}{if !strings.Contains(s,p){t.Fatal(p)}}
 }
 
-func TestHomeOpensShareScout(t *testing.T){
+func TestHomeOpensTradeDecisions(t *testing.T){
 	m:=dashboardRoutes(&App{},nil,false,defaults())
 	w:=httptest.NewRecorder()
 	m.ServeHTTP(w,httptest.NewRequest("GET","/",nil))
-	if w.Code!=303||w.Header().Get("Location")!="/research"{t.Fatalf("home: %d %s",w.Code,w.Header().Get("Location"))}
+	if w.Code!=303||w.Header().Get("Location")!="/opportunities"{t.Fatalf("home: %d %s",w.Code,w.Header().Get("Location"))}
 }
