@@ -45,6 +45,35 @@ type quantReport struct {
  Demo, Partial bool
  BoardCount, Eligible, Attempted, Modeled, Validated, Qualified, Observed, FrozenCount int
  Rows, Hindsight []quantRow
+ ReplayEvaluation, FrozenEvaluation quantAssessment
+}
+
+type quantAssessment struct {
+ Matched, TopN, TopOverlap int
+ MAEPP, BiasPP, DirectionAccuracy, TopRegretPP float64
+}
+
+// Compare the same matched universe; regret is not an achievable trade return.
+func assessQuant(rows []quantRow,frozen bool) quantAssessment {
+ type item struct {id string; score,expected,actual float64}
+ var items []item
+ for _,r:=range rows {
+  if frozen && r.Frozen {items=append(items,item{r.ID,r.FrozenScore,r.FrozenExpected,r.FrozenActual})}
+  if !frozen && r.HasModel && r.Observed {items=append(items,item{r.ID,r.Score,r.Expected,r.ActualReturn})}
+ }
+ a:=quantAssessment{Matched:len(items)}
+ if a.Matched==0 {return a}
+ for _,x:=range items {a.MAEPP+=math.Abs(x.actual-x.expected);a.BiasPP+=x.actual-x.expected;if (x.expected>0)==(x.actual>0) {a.DirectionAccuracy++}}
+ n:=float64(a.Matched);a.MAEPP/=n;a.BiasPP/=n;a.DirectionAccuracy=100*a.DirectionAccuracy/n
+ a.TopN=10;if len(items)<10 {a.TopN=len(items)}
+ sort.SliceStable(items,func(i,j int)bool{if items[i].score==items[j].score{return items[i].id<items[j].id};return items[i].score>items[j].score})
+ picked:=map[string]bool{};var predictedTotal float64
+ for _,x:=range items[:a.TopN] {picked[x.id]=true;predictedTotal+=x.actual}
+ sort.SliceStable(items,func(i,j int)bool{if items[i].actual==items[j].actual{return items[i].id<items[j].id};return items[i].actual>items[j].actual})
+ var actualTotal float64
+ for _,x:=range items[:a.TopN] {actualTotal+=x.actual;if picked[x.id] {a.TopOverlap++}}
+ a.TopRegretPP=math.Max(0,(actualTotal-predictedTotal)/float64(a.TopN))
+ return a
 }
 
 func quantBarOK(b dailyBar) bool {
@@ -326,6 +355,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  actualRanks:=map[string]int{}
  for i:=range r.Hindsight {r.Hindsight[i].ActualRank=i+1;actualRanks[r.Hindsight[i].ID]=i+1}
  for i:=range r.Rows {r.Rows[i].ActualRank=actualRanks[r.Rows[i].ID]}
+ if !liveMode {r.ReplayEvaluation=assessQuant(r.Rows,false);r.FrozenEvaluation=assessQuant(r.Rows,true)}
  if liveMode {
   if !session(time.Now(),c)||scanDay(time.Now())!=r.Date {r.Warning+="Session ended during scan; no forecast frozen. "} else if e:=quantFreeze(a,r);e!=nil {r.Warning+="Forecast archive write failed: "+e.Error()+". "}
  }

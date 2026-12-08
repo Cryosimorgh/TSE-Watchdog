@@ -42,3 +42,11 @@ func TestQuantClosedSessionDate(t *testing.T) {
   {time.Date(2026,12,11,15,0,0,0,tehran),"2026-12-09"},
  } {if got:=quantDay(x.at,c);got!=x.want {t.Fatalf("%s want %s",got,x.want)}}
 }
+
+func TestQuantAssessment(t *testing.T) {
+ rows:=make([]quantRow,12)
+ for i:=range rows {rows[i]=quantRow{ID:string(rune('a'+i)),HasModel:true,Observed:true,Score:float64(i),Expected:float64(i),ActualReturn:float64(11-i)}}
+ a:=assessQuant(rows,false)
+ if a.Matched!=12||a.TopN!=10||a.TopOverlap!=8||math.Abs(a.TopRegretPP-2)>1e-9||math.Abs(a.MAEPP-6)>1e-9||a.BiasPP!=0 {t.Fatalf("%+v",a)}
+ if f:=assessQuant(rows,true);f.Matched!=0 {t.Fatalf("fabricated frozen evaluation %+v",f)}
+}

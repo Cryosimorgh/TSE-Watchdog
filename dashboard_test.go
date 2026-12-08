@@ -76,12 +76,12 @@ func TestArchiveRoutes(t *testing.T) {
 	}
 }
 
-func TestFourTabNavigation(t *testing.T){
+func TestFiveTabNavigation(t *testing.T){
 	var b strings.Builder
 	if err:=page.ExecuteTemplate(&b,"nav",nil);err!=nil{t.Fatal(err)}
 	s:=b.String()
-	if strings.Count(s,"<a ")!=4 {t.Fatal(s)}
-	for _,p:=range []string{"/research","/options","/mock","/alerts"}{if !strings.Contains(s,p){t.Fatal(p)}}
+	if strings.Count(s,"<a ")!=5 {t.Fatal(s)}
+	for _,p:=range []string{"/opportunities","/research","/options","/mock","/alerts"}{if !strings.Contains(s,p){t.Fatal(p)}}
 }
 
 func TestHomeOpensTradeDecisions(t *testing.T){
