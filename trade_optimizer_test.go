@@ -25,3 +25,18 @@ func TestTradeSharedRisk(t *testing.T){
  p.Verified=false;q.Verified=false
  if a:=tradeAllocate([]tradePlan{p,q},c,true);len(a.Plans)!=0{t.Fatal("unverified allocation")}
 }
+
+func TestTradeForecastPathNoLookahead(t *testing.T){
+ b:=[]dailyBar{};v:=100.
+ for i:=0;i<200;i++{open:=v;v*=1+.002+.01*math.Sin(float64(i));b=append(b,dailyBar{Open:open,Last:v,Close:v,Low:math.Min(open,v)*.99,High:math.Max(open,v)*1.01})}
+ p:=tradePath(b,170,5)
+ if len(p)!=6||p[0].P50!=b[169].Last{t.Fatal(p)}
+ for i:=170;i<len(b);i++{b[i].Last*=20}
+ z:=tradePath(b,170,5);if len(z)!=len(p){t.Fatal(z)}
+ for i:=range p{if p[i]!=z[i]||p[i].P10>p[i].P50||p[i].P50>p[i].P90{t.Fatal(p,z)}}
+}
+func TestTradeNextOpen(t *testing.T){
+ c:=defaults()
+ at:=time.Date(2026,12,8,15,0,0,0,tehran)
+ if got:=scanDay(tradeNextOpen(at,c));got!="2026-12-09"{t.Fatal(got)}
+}

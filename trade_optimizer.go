@@ -2,6 +2,9 @@ package main
 
 import (
  "context"
+ "encoding/json"
+ "errors"
+ "os"
  "math"
  "sort"
  "time"
@@ -12,6 +15,7 @@ import (
 // No claim of intraday queue fills is made from OHLC.
 type tradeRule struct { Horizon int; Entry, Stop, Target float64 }
 type tradeOutcome struct { Filled bool; Net, Low, Exit float64; Days int }
+type tradePoint struct { Session int; P10, P50, P90 float64 }
 type tradePlan struct {
  ID, Symbol, Kind, Group, State, Reason string
  At, QuoteAt, Expiry time.Time
@@ -22,6 +26,7 @@ type tradePlan struct {
  Ready, Validated, Verified, HasSharpe, HasTestSharpe bool
  ActualReady, ActualFilled bool
  ActualNet, ErrorPP float64
+ Path []tradePoint
  Daily map[string]float64 `json:"-"`
 }
 type tradePortfolio struct {
@@ -98,16 +103,29 @@ func tradeStat(out []tradeOutcome,c Config,h int)tradeStats{
  s.score=(s.mean-rf-.5*s.tail-1.96*s.sd/math.Sqrt(float64(len(ret)))-c.QuantSharpeWeight*s.sd)/float64(h)
  return s
 }
-func tradeFit(b []dailyBar,asof,h int,c Config)(tradeRule,tradeStats,bool){
- f,ok:=tradeFeatures(b,asof);if !ok{return tradeRule{},tradeStats{},false}
- // Non-overlapping scenario starts, purged so all outcomes precede asof.
- type near struct{ i int; d float64 }
- var ns []near
+type tradeNeighbor struct{ i int; d float64 }
+func tradeNeighbors(b []dailyBar,asof,h int)[]tradeNeighbor{
+ f,ok:=tradeFeatures(b,asof);if !ok{return nil}
+ var ns []tradeNeighbor
  for i:=asof-h;i>=21&&i>=asof-320;i-=h {
-  if z,ok:=tradeFeatures(b,i);ok{ns=append(ns,near{i,tradeDistance(f,z)})}
+  if z,ok:=tradeFeatures(b,i);ok{ns=append(ns,tradeNeighbor{i,tradeDistance(f,z)})}
  }
  sort.SliceStable(ns,func(i,j int)bool{return ns[i].d<ns[j].d})
  if len(ns)>60{ns=ns[:60]}
+ return ns
+}
+func tradePath(b []dailyBar,asof,h int)[]tradePoint{
+ ns:=tradeNeighbors(b,asof,h);if len(ns)<2{return nil}
+ ref:=b[asof-1].Last
+ out:=make([]tradePoint,0,h+1)
+ out=append(out,tradePoint{0,ref,ref,ref})
+ for j:=0;j<h;j++{v:=make([]float64,0,len(ns));for _,n:=range ns{v=append(v,ref*b[n.i+j].Last/b[n.i-1].Last)};out=append(out,tradePoint{j+1,quant(v,.1),quant(v,.5),quant(v,.9)})}
+ return out
+}
+func tradeFit(b []dailyBar,asof,h int,c Config)(tradeRule,tradeStats,bool){
+ f,ok:=tradeFeatures(b,asof);if !ok{return tradeRule{},tradeStats{},false}
+ // Non-overlapping scenario starts, purged so all outcomes precede asof.
+ ns:=tradeNeighbors(b,asof,h)
  min:=20;if h>=20{min=10};if len(ns)<min{return tradeRule{},tradeStats{},false}
  var best tradeRule;var stat tradeStats;found:=false
  for _,r:=range tradeRules(h,f[2]){
@@ -151,6 +169,8 @@ func tradeEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap
   ts:=tradeStat(out,c,h);p.TestNet=100*ts.mean;p.TestSharpe=ts.sharpe;p.HasTestSharpe=ts.has
   minTests:=12;if h==20{minTests=6}
   p.Validated=p.Tests>=minTests&&p.Trades>=4&&p.HasTestSharpe&&p.TestSharpe>0&&p.TestNet>0&&p.TestMAE<=p.BaselineMAE
+  if d,e:=time.ParseInLocation("2006-01-02",day,tehran);e!=nil||b[cut-1].Date!=quantDay(d,c){p.Validated=false;p.Reason="Prior completed session price missing; stale or suspended instrument"}
+  p.Path=tradePath(b,cut,h)
   p.Stress=math.Min(1,math.Max(.1,math.Max(2*s.tail,2*(1-rule.Stop))))
   if isOption{p.Stress=1}
   p.UnitCost=p.Entry*(1+c.FeeRate)*p.Multiplier/10
@@ -228,7 +248,7 @@ func reviewTradeArchive(ctx context.Context,a *App,b *marketBrowser,r quantRepor
  for offset:=0;offset<=45;offset++{
   if ctx.Err()!=nil{break}
   day:=asof.AddDate(0,0,-offset).Format("2006-01-02")
-  archived,e:=quantReadFrozen(a,day);if e!=nil||len(archived.TradePlans)==0{continue}
+  archived,e:=tradeReadPremarket(a,day,c);if e!=nil||len(archived.TradePlans)==0{continue}
   picks:=archived.Portfolio.Plans;allocated:=len(picks)>0
   if len(picks)==0{picks=archived.ConditionalPortfolio.Plans}
   if len(picks)==0{for _,p:=range archived.TradePlans{if p.Validated&&p.Score>0{picks=append(picks,p);if len(picks)==10{break}}}}
@@ -249,4 +269,35 @@ func reviewTradeArchive(ctx context.Context,a *App,b *marketBrowser,r quantRepor
   }
  }
  return reviews
+}
+
+func tradeNextOpen(now time.Time,c Config)time.Time{
+ n:=now.In(tehran)
+ d:=time.Date(n.Year(),n.Month(),n.Day(),0,0,0,0,tehran)
+ for i:=0;i<370;i++{lo,_,ok:=sessionBounds(d,c);if ok{t:=d.Add(time.Duration(lo)*time.Minute);if t.After(n){return t}};d=d.AddDate(0,0,1)}
+ return time.Time{}
+}
+func tradePremarketPath(a *App,day string)string{
+ if a==nil||a.ledger==nil||a.ledger.path==""||day==""{return ""}
+ return a.ledger.path+".premarket-"+day+".json"
+}
+func tradeFreezePremarket(a *App,r quantReport,c Config)error{
+ path:=tradePremarketPath(a,r.Date)
+ if path==""||r.Demo||len(r.TradePlans)==0{return nil}
+ now:=time.Now();next:=tradeNextOpen(now,c)
+ if next.IsZero()||scanDay(next)!=r.Date||session(now,c){return nil}
+ r.At=now;r.Mode="PREMARKET"
+ file,e:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
+ if errors.Is(e,os.ErrExist){return nil};if e!=nil{return e}
+ defer file.Close()
+ if e=json.NewEncoder(file).Encode(r);e!=nil{return e};return file.Sync()
+}
+func tradeReadPremarket(a *App,day string,c Config)(quantReport,error){
+ var r quantReport
+ path:=tradePremarketPath(a,day);if path==""{return r,nil}
+ file,e:=os.Open(path);if errors.Is(e,os.ErrNotExist){return r,nil};if e!=nil{return r,e};defer file.Close()
+ if e=json.NewDecoder(file).Decode(&r);e!=nil{return quantReport{},e}
+ open:=tradeNextOpen(r.At,c)
+ if r.Mode!="PREMARKET"||r.Date!=day||r.Demo||open.IsZero()||scanDay(open)!=day||!r.At.Before(open){return quantReport{},nil}
+ return r,nil
 }
