@@ -1,6 +1,7 @@
 package main
 
 import (
+ "context"
  "math"
  "sort"
  "time"
@@ -15,7 +16,7 @@ type tradePlan struct {
  ID, Symbol, Kind, Group, State, Reason string
  At, QuoteAt, Expiry time.Time
  Rule tradeRule
- Entry, Stop, Target, MaxBuy, Expected, Score, Volatility, Sharpe, CVaR, WinChance, FillChance, TestNet, TestSharpe, TestMAE, BaselineMAE float64
+ Entry, Ask, Stop, Target, MaxBuy, Expected, Score, Volatility, Sharpe, CVaR, WinChance, FillChance, TestNet, TestSharpe, TestMAE, BaselineMAE float64
  P10, P50, P90, Stress, Multiplier, UnitCost, QtyCap, Quantity, CapitalToman, RiskToman, ProfitToman float64
  Tests, Trades, Samples int
  Ready, Validated, Verified, HasSharpe, HasTestSharpe bool
@@ -133,7 +134,7 @@ func tradeEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap
   // Use a conservative calendar cushion; never plan to hold through expiry.
   if isOption {d,e:=time.ParseInLocation("2006-01-02",day,tehran);if e!=nil||q.Expiry.Before(d.AddDate(0,0,2*h+3)){continue}}
   rule,s,ok:=tradeFit(b,cut,h,c);if !ok{continue}
-  p:=tradePlan{ID:q.ID,Symbol:q.Symbol,Kind:q.Kind,Group:q.ID,At:at,QuoteAt:q.AsOf,Expiry:q.Expiry,Rule:rule,Entry:ref*rule.Entry,Stop:ref*rule.Entry*rule.Stop,Target:ref*rule.Entry*rule.Target,MaxBuy:ref*rule.Entry,Expected:100*s.mean,Score:10000*s.score,Volatility:100*s.sd,Sharpe:s.sharpe,HasSharpe:s.has,CVaR:100*s.tail,WinChance:100*s.win,FillChance:100*s.fill,Samples:s.n,P10:100*s.p10,P50:100*s.p50,P90:100*s.p90,Ready:true,Multiplier:1,State:"RESEARCH",Reason:"Insufficient chronological validation",Daily:map[string]float64{}}
+  p:=tradePlan{ID:q.ID,Symbol:q.Symbol,Kind:q.Kind,Group:q.ID,At:at,QuoteAt:q.AsOf,Expiry:q.Expiry,Rule:rule,Entry:ref*rule.Entry,Ask:q.Ask,Stop:ref*rule.Entry*rule.Stop,Target:ref*rule.Entry*rule.Target,MaxBuy:ref*rule.Entry,Expected:100*s.mean,Score:10000*s.score,Volatility:100*s.sd,Sharpe:s.sharpe,HasSharpe:s.has,CVaR:100*s.tail,WinChance:100*s.win,FillChance:100*s.fill,Samples:s.n,P10:100*s.p10,P50:100*s.p50,P90:100*s.p90,Ready:true,Multiplier:1,State:"RESEARCH",Reason:"Insufficient chronological validation",Daily:map[string]float64{}}
   if isOption{p.Multiplier=q.Multiplier;p.Group=q.UnderlyingID;if p.Group==""{p.Group=norm(q.Underlying)}}
   // Each test picks its own rule using only outcomes fully known at that date.
   // Non-overlapping test windows and no use of current/future bars.
@@ -186,6 +187,7 @@ func tradeAllocate(plans []tradePlan,c Config,live bool)tradePortfolio{
  for _,p:=range candidates{if !seen[p.Group]&&len(selected)<40{seen[p.Group]=true;selected=append(selected,p)}}
  result.Candidates=len(selected);n:=len(selected)
  cov:=make([][]float64,n);for i:=range cov{cov[i]=make([]float64,n);for j:=range cov[i]{v:=tradeCov(selected[i],selected[j]);if i!=j{v*=.5};cov[i][j]=v}}
+ for i:=range cov {if math.IsNaN(cov[i][i]){continue};sum:=0.;for j,v:=range cov[i]{if i!=j&&!math.IsNaN(v){sum+=math.Abs(v)}};if sum>cov[i][i]{cov[i][i]=sum}}
  weights:=make([]float64,n);risk,capital,mean,variance:=0.,0.,0.,0.
  objective:=func(m,v float64)float64{return m-c.QuantSharpeWeight*math.Sqrt(math.Max(0,v))}
  for step:=0;step<100;step++{
@@ -211,4 +213,40 @@ func tradeAllocate(plans []tradePlan,c Config,live bool)tradePortfolio{
  result.ExpectedDailyToman=(mean+result.CapitalToman/c.PortfolioToman*c.QuantRiskFreePerSession)*c.PortfolioToman
  if variance>0{result.Volatility=100*math.Sqrt(variance);result.Sharpe=mean/math.Sqrt(variance);result.HasSharpe=true}
  return result
+}
+
+type tradeReview struct {
+ Date, Symbol, Kind, State string
+ Horizon int
+ Expected, Score, Actual, ErrorPP, Entry, Exit, CapitalToman float64
+ Matured, Filled, Allocated bool
+}
+func reviewTradeArchive(ctx context.Context,a *App,b *marketBrowser,r quantReport,c Config,hist map[string][]dailyBar)[]tradeReview{
+ if a==nil||a.ledger==nil{return nil}
+ asof,e:=time.ParseInLocation("2006-01-02",r.Date,tehran);if e!=nil{return nil}
+ var reviews []tradeReview
+ for offset:=0;offset<=45;offset++{
+  if ctx.Err()!=nil{break}
+  day:=asof.AddDate(0,0,-offset).Format("2006-01-02")
+  archived,e:=quantReadFrozen(a,day);if e!=nil||len(archived.TradePlans)==0{continue}
+  picks:=archived.Portfolio.Plans;allocated:=len(picks)>0
+  if len(picks)==0{picks=archived.ConditionalPortfolio.Plans}
+  if len(picks)==0{for _,p:=range archived.TradePlans{if p.Validated&&p.Score>0{picks=append(picks,p);if len(picks)==10{break}}}}
+  seen:=map[string]bool{}
+  for _,p:=range picks{
+   if seen[p.ID]||len(seen)>=10{continue};seen[p.ID]=true
+   x:=tradeReview{Date:day,Symbol:p.Symbol,Kind:p.Kind,Horizon:p.Rule.Horizon,Expected:p.Expected,Score:p.Score,Entry:p.Entry,CapitalToman:p.CapitalToman,Allocated:allocated,State:"Pending / missing history"}
+   raw:=hist[p.ID]
+   if len(raw)==0&&ctx.Err()==nil{if z,e:=b.historyForDay(ctx,p.Symbol,p.ID,r.Date);e==nil{raw=z;hist[p.ID]=z}}
+   bars:=tradeBars(raw);end:=sort.Search(len(bars),func(i int)bool{return bars[i].Date>r.Date||r.Mode=="LIVE"&&bars[i].Date==r.Date});bars=bars[:end]
+   start:=sort.Search(len(bars),func(i int)bool{return bars[i].Date>=day})
+   if start>0&&start<len(bars)&&bars[start].Date==day&&start+p.Rule.Horizon<=len(bars){
+    rule:=p.Rule;rule.Entry=p.Entry/bars[start-1].Last
+    cfg:=c;cfg.FeeRate=archived.FeeRate
+    if o,ok:=tradeSim(bars,start,rule,cfg);ok{x.Matured=true;x.Filled=o.Filled;x.Exit=o.Exit;x.Actual=100*o.Net;x.ErrorPP=x.Actual-x.Expected;x.State="Matured OHLC proxy";if !o.Filled{x.State="Limit not filled"}}
+   }
+   reviews=append(reviews,x)
+  }
+ }
+ return reviews
 }

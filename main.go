@@ -97,6 +97,7 @@ func printReport(r Report) {
 }
 
 type App struct {
+	engineContext context.Context
 	history    *HistoryCache
 	configPath string
 	alerts     *AlertStore
@@ -200,7 +201,7 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	a := &App{alerts: alerts, configPath: *cfg, ledger: ledger}
+	a := &App{alerts: alerts, configPath: *cfg, ledger: ledger, engineContext:ctx}
 	if !*demoMode && c.HistoryCacheDir == "" { c.HistoryCacheDir = *db + ".histories" }
 	if !*demoMode && c.HistoryCacheDir != "" {
 		a.history = &HistoryCache{Dir: c.HistoryCacheDir}

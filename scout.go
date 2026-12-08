@@ -350,3 +350,15 @@ func scoutLimits(c Config) (int, int, int) {
 	}
 	return e, o, w
 }
+
+func (b *marketBrowser) historyForDay(ctx context.Context,symbol,id,day string)([]dailyBar,error){
+ if b.demo||day==""{return b.history(ctx,symbol,id)}
+ contains:=func(bars []dailyBar)bool{for _,x:=range bars{if x.Date==day&&quantBarOK(x){return true}};return false}
+ minFetch,e:=time.ParseInLocation("2006-01-02",day,tehran)
+ if e!=nil{return b.history(ctx,symbol,id)}
+ minFetch=minFetch.Add(13*time.Hour+30*time.Minute)
+ b.histMu.Lock();x,ok:=b.hist[id];b.histMu.Unlock()
+ if ok&&x.At.After(minFetch)&&contains(x.Bars){return x.Bars,nil}
+ if b.disk!=nil{if x,e:=b.disk.read(id);e==nil&&norm(x.Symbol)==norm(symbol)&&x.Fetched.After(minFetch)&&contains(x.Bars){return x.Bars,nil}}
+ return b.history(ctx,symbol,id)
+}

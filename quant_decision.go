@@ -52,7 +52,9 @@ type quantReport struct {
  BoardCount, Eligible, Attempted, Modeled, Validated, Qualified, Observed, FrozenCount int
  Rows, Hindsight []quantRow
  TradePlans []tradePlan
- Portfolio tradePortfolio
+ Portfolio, ConditionalPortfolio tradePortfolio
+ TradeReviews []tradeReview
+ Pending bool
  ReplayEvaluation, FrozenEvaluation quantAssessment
  Experiment abSummary
 }
@@ -261,7 +263,7 @@ func quantFrozenPath(a *App,day string)string {
 }
 func quantFreeze(a *App,r quantReport)error {
  path:=quantFrozenPath(a,r.Date)
- if path==""||r.Demo||r.Mode!="LIVE"||r.Modeled==0 {return nil}
+ if path==""||r.Demo||r.Mode!="LIVE"||(r.Modeled==0&&len(r.TradePlans)==0) {return nil}
  // First completed request with a model is immutable. Never replace a
  // historical score with one computed after outcomes were available.
  f,e:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
@@ -307,6 +309,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  }
  if len(board.Quotes)==0 {r.Warning+="No provider or archive board. ";return r}
  r.BoardCount=len(board.Quotes)
+ for _,note:=range board.Notes {r.Warning+=note+". "}
  var frozen quantReport
  if !liveMode&&!demo {
   var e error
@@ -325,7 +328,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  // Shares can be resolved by exact ID; missing option terms remain unavailable.
  for _,x:=range frozen.Rows {add(Quote{ID:x.ID,Symbol:x.Symbol,Kind:x.Kind,Expiry:x.Expiry,Multiplier:x.Multiplier})}
  close(jobs)
- type result struct {row quantRow;plans []tradePlan;err bool}
+ type result struct {row quantRow;plans []tradePlan;bars []dailyBar;err bool}
  results:=make(chan result,r.Eligible)
  workers:=c.ScoutWorkers;if workers<1||workers>8 {workers=4}
  var wg sync.WaitGroup
@@ -334,7 +337,8 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
    defer wg.Done()
    for q:=range jobs {
     if ctx.Err()!=nil {continue}
-    bars,e:=b.history(ctx,q.Symbol,q.ID)
+    required:=r.Date;if liveMode{required=quantDay(r.At,c)}
+    bars,e:=b.historyForDay(ctx,q.Symbol,q.ID,required)
     if e!=nil {results<-result{err:true};continue}
     verified:=false
     if liveMode&&q.Active&&fresh(q,r.At,c)&&spread(q)<=5 {
@@ -363,17 +367,19 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
       if !openingWindow {row.Reason="Model validated for opening entries only; wait for next session"}
      }
     }
-    results<-result{row:row,plans:plans}
+    results<-result{row:row,plans:plans,bars:bars}
    }
   }()
  }
  wg.Wait();close(results)
  frozenByID:=map[string]quantRow{}
  for _,x:=range frozen.Rows {if x.HasModel {frozenByID[x.ID]=x}}
+ historyByID:=map[string][]dailyBar{}
  for x:=range results {
   r.Attempted++
   if x.err {continue}
   row:=x.row
+  historyByID[row.ID]=x.bars
   for _,p:=range x.plans {if liveMode&&(!session(time.Now(),c)||time.Since(p.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second){p.Verified=false;if p.State!="RESEARCH"{p.State="UNVERIFIED LIMIT";p.Reason="Quote expired during scan"}};r.TradePlans=append(r.TradePlans,p)}
   if z,ok:=frozenByID[row.ID];ok&&row.Observed&&validPrice(z.Entry) {
    row.Frozen=true;row.FrozenScore=z.Score;row.FrozenExpected=z.Expected;row.FrozenEntry=z.Entry
@@ -418,7 +424,22 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  for i,j:=range matched {r.Rows[j].Experiment.RankB=i+1}
  r.Experiment=abSummarize(r.Rows)
  sort.SliceStable(r.TradePlans,func(i,j int)bool{a,b:=r.TradePlans[i],r.TradePlans[j];if a.Score==b.Score {if a.ID==b.ID{return a.Rule.Horizon<b.Rule.Horizon};return a.ID<b.ID};return a.Score>b.Score})
+ if liveMode&&session(time.Now(),c)&&scanDay(time.Now())==r.Date&&ctx.Err()==nil {
+  refreshCtx,cancel:=context.WithTimeout(ctx,20*time.Second);freshBoard,second:=b.load(refreshCtx,c);cancel();refreshAt:=time.Now()
+  books:=map[string]Quote{};others:=map[string]Quote{}
+  for _,q:=range freshBoard.Quotes{books[q.ID]=q};for _,q:=range second{others[q.ID]=q}
+  for i:=range r.TradePlans {p:=&r.TradePlans[i];q,ok:=books[p.ID];x,hasSecond:=others[p.ID];p.Verified=false;p.QtyCap=0
+   if ok&&q.Active&&fresh(q,refreshAt,c)&&spread(q)<=5 {
+    p.QuoteAt=q.AsOf;p.QtyCap=math.Floor(math.Min(.1*c.PortfolioToman/p.UnitCost,c.PortfolioToman*c.RiskFraction/(p.UnitCost*p.Stress)))
+    p.QtyCap=math.Min(p.QtyCap,math.Floor(q.AskSize*.1));p.Ask=q.Ask
+    if hasSecond&&corroborate(q,[]Quote{x},refreshAt,c) {p.Verified=true;p.Ask=math.Max(q.Ask,x.Ask);p.QtyCap=math.Min(p.QtyCap,math.Floor(x.AskSize*.1));if x.AsOf.Before(p.QuoteAt){p.QuoteAt=x.AsOf}}
+   }
+   if p.Validated&&p.Score>0&&p.QtyCap>0 {p.State="UNVERIFIED LIMIT";p.Reason="Conditional only: independent quote not confirmed";if p.Verified{p.Reason="Fresh corroborated book; manual limit order";if p.Ask<=p.Entry{p.State="ENTRY AVAILABLE"}else{p.State="WAIT FOR LIMIT"}}}else{p.State="RESEARCH";p.Reason="No positive validated edge or fresh executable depth"}
+  }
+ }
  r.Portfolio=tradeAllocate(r.TradePlans,c,liveMode)
+ if liveMode {r.ConditionalPortfolio=tradeAllocate(r.TradePlans,c,false)}
+ if !demo {r.TradeReviews=reviewTradeArchive(ctx,a,b,r,c,historyByID)}
  if !liveMode {r.ReplayEvaluation=assessQuant(r.Rows,false);r.FrozenEvaluation=assessQuant(r.Rows,true)}
  if liveMode {
   if !session(time.Now(),c)||scanDay(time.Now())!=r.Date {r.Warning+="Session ended during scan; no forecast frozen. "} else if e:=quantFreeze(a,r);e!=nil {r.Warning+="Forecast archive write failed: "+e.Error()+". "}
@@ -436,21 +457,43 @@ func quantRoutes(mux *http.ServeMux,a *App,b *marketBrowser,store *Store,c Confi
  var mu sync.Mutex
  var cached quantReport
  var checked time.Time
- getReport:=func(req *http.Request)quantReport {
-  mu.Lock();defer mu.Unlock()
-  now:=time.Now()
-  mode,day:="RECAP",quantDay(now,c)
-  if !demo&&session(now,c) {mode,day="LIVE",scanDay(now)}
-  if cached.Mode==mode&&cached.Date==day&&time.Since(checked)<time.Minute&&req.URL.Query().Get("refresh")!="1" {
-   // Do not serve a cached BUY after its execution window or quote validity.
-   if mode!="LIVE" {return cached}
-   lo,_,_:=sessionBounds(now,c);lt:=now.In(tehran)
-   stale:=false
-   for _,row:=range cached.Rows {
-    if row.Action=="BUY CANDIDATE"&&(lt.Hour()*60+lt.Minute()>=lo+20||row.QuoteAt.IsZero()||now.Sub(row.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second) {stale=true;break}
+ refresh:=make(chan struct{},1)
+ modeAt:=func(now time.Time)(string,string){if !demo&&session(now,c){return "LIVE",scanDay(now)};return "RECAP",quantDay(now,c)}
+ continuous:=!demo&&a!=nil&&a.engineContext!=nil
+ if continuous {
+  go func(){
+   for {
+    if a.engineContext.Err()!=nil{return}
+    ctx,cancel:=context.WithTimeout(a.engineContext,5*time.Minute)
+    r:=quantScan(ctx,a,b,store,c,false,time.Now());cancel()
+    mu.Lock();cached=r;checked=time.Now();mu.Unlock()
+    delay:=time.Duration(c.PollSeconds)*time.Second
+    if delay<30*time.Second{delay=30*time.Second}
+    if r.Mode=="RECAP"&&!r.Partial{delay=5*time.Minute}
+    timer:=time.NewTimer(delay)
+    select{case <-a.engineContext.Done():timer.Stop();return;case <-refresh:timer.Stop();case <-timer.C:}
    }
-   if !stale {return cached}
+  }()
+ }
+ getReport:=func(req *http.Request)quantReport {
+  now:=time.Now();mode,day:=modeAt(now)
+  if continuous{
+   if req.URL.Query().Get("refresh")=="1"{select{case refresh<-struct{}{}:default:}}
+   mu.Lock();r:=cached;mu.Unlock()
+   if r.Mode!=mode||r.Date!=day{return quantReport{Version:quantVersion,Mode:mode,Date:day,Pending:true,Warning:"Computing market-wide trade plans. This page refreshes automatically; no current result yet."}}
+   if mode=="LIVE" {
+    r.TradePlans=append([]tradePlan(nil),r.TradePlans...)
+    stale:=false
+    for i:=range r.TradePlans{p:=&r.TradePlans[i];if p.QuoteAt.IsZero()||now.Sub(p.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second{p.Verified=false;if p.State!="RESEARCH"{p.State="UNVERIFIED LIMIT";p.Reason="Quote expired; awaiting fresh scan";p.QtyCap=0;stale=true}}}
+    if stale {r.Portfolio=tradeAllocate(r.TradePlans,c,true);r.ConditionalPortfolio=tradeAllocate(r.TradePlans,c,false);r.Warning+="Expired quotes excluded from allocation. "}
+    r.Rows=append([]quantRow(nil),r.Rows...)
+    lo,_,_:=sessionBounds(now,c);lt:=now.In(tehran)
+    for i:=range r.Rows{p:=&r.Rows[i];if p.Action=="BUY CANDIDATE"&&(lt.Hour()*60+lt.Minute()>=lo+20||now.Sub(p.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second){p.Action="WAIT";p.Verified=false}}
+   }
+   return r
   }
+  mu.Lock();defer mu.Unlock()
+  if cached.Mode==mode&&cached.Date==day&&time.Since(checked)<time.Minute&&req.URL.Query().Get("refresh")!="1"{return cached}
   ctx,cancel:=context.WithTimeout(req.Context(),90*time.Second);defer cancel()
   cached=quantScan(ctx,a,b,store,c,demo,now);checked=time.Now()
   return cached
