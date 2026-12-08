@@ -193,7 +193,7 @@ func TestIntelligenceRoutes(t *testing.T) {
 	}
 	defer s.close()
 	m := dashboardRoutes(&App{ledger: l}, s, true, defaults())
-	for path, marker := range map[string]string{"/overview": "Persistent instrument catalog", "/options": "Strike and expiry matrix", "/signals": "Watch-candidate outcome ledger", "/portfolio": "Portfolio &amp; paper journal", "/options-lab?calculate=1&kind=call&spot=100&strike=100&premium=10&multiplier=1000&contracts=2&fee=0": "Spot shock scenarios", "/research?symbol=فملی&view=advanced": "Historical strategy replay", "/research": "Risk rank", "/news": "Event evidence"} {
+	for path, marker := range map[string]string{"/overview": "Persistent instrument catalog", "/options": "Strike and expiry matrix", "/signals": "Watch-candidate outcome ledger", "/portfolio": "Portfolio &amp; paper journal", "/options-lab?calculate=1&kind=call&spot=100&strike=100&premium=10&multiplier=1000&contracts=2&fee=0": "Spot shock scenarios", "/research?symbol=فملی&view=advanced": "Historical strategy replay", "/research": "Ranked shares", "/news": "Event evidence"} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", "http://127.0.0.1:8080"+path, nil)
 		r.RemoteAddr = "127.0.0.1:3456"

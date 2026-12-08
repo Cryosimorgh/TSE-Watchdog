@@ -1,6 +1,8 @@
 package main
 import (
  "math"
+ "net/http/httptest"
+ "strings"
  "testing"
  "time"
 )
@@ -49,4 +51,18 @@ func TestQuantAssessment(t *testing.T) {
  a:=assessQuant(rows,false)
  if a.Matched!=12||a.TopN!=10||a.TopOverlap!=8||math.Abs(a.TopRegretPP-2)>1e-9||math.Abs(a.MAEPP-6)>1e-9||a.BiasPP!=0 {t.Fatalf("%+v",a)}
  if f:=assessQuant(rows,true);f.Matched!=0 {t.Fatalf("fabricated frozen evaluation %+v",f)}
+}
+
+func TestQuantDecisionRecapRoutes(t *testing.T) {
+ mux:=dashboardRoutes(&App{},nil,true,defaults())
+ for _,tc:=range []struct{path string;markers []string}{
+  {"/opportunities",[]string{"Market recap","Forecast accountability","Hindsight leaderboard","SYNTHETIC"}},
+  {"/api/opportunities",[]string{quantVersion,"RECAP","ReplayEvaluation","FrozenEvaluation"}},
+ } {
+  w:=httptest.NewRecorder()
+  mux.ServeHTTP(w,httptest.NewRequest("GET",tc.path,nil))
+  body:=w.Body.String()
+  if w.Code!=200||strings.Contains(body,"ZgotmplZ"){t.Fatalf("%s status=%d",tc.path,w.Code)}
+  for _,marker:=range tc.markers {if !strings.Contains(strings.ToUpper(body),strings.ToUpper(marker)){t.Fatalf("%s missing %q",tc.path,marker)}}
+ }
 }
