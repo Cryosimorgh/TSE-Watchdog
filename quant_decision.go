@@ -51,6 +51,8 @@ type quantReport struct {
  Demo, Partial bool
  BoardCount, Eligible, Attempted, Modeled, Validated, Qualified, Observed, FrozenCount int
  Rows, Hindsight []quantRow
+ TradePlans []tradePlan
+ Portfolio tradePortfolio
  ReplayEvaluation, FrozenEvaluation quantAssessment
  Experiment abSummary
 }
@@ -323,7 +325,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  // Shares can be resolved by exact ID; missing option terms remain unavailable.
  for _,x:=range frozen.Rows {add(Quote{ID:x.ID,Symbol:x.Symbol,Kind:x.Kind,Expiry:x.Expiry,Multiplier:x.Multiplier})}
  close(jobs)
- type result struct {row quantRow;err bool}
+ type result struct {row quantRow;plans []tradePlan;err bool}
  results:=make(chan result,r.Eligible)
  workers:=c.ScoutWorkers;if workers<1||workers>8 {workers=4}
  var wg sync.WaitGroup
@@ -348,6 +350,8 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
      }
     }
     row:=quantEvaluate(q,bars,r.Date,c,r.At,!liveMode)
+    plans:=tradeEvaluate(q,bars,r.Date,c,r.At,!liveMode)
+    for i:=range plans {p:=&plans[i];p.Verified=liveMode&&verified&&spread(q)<=5&&fresh(q,time.Now(),c);if liveMode&&p.State=="LIMIT PLAN" {if !p.Verified {p.State="UNVERIFIED LIMIT";p.Reason="Independent fresh quote required for allocation"} else if q.Ask<=p.Entry {p.State="ENTRY AVAILABLE"} else {p.State="WAIT FOR LIMIT"}}}
     row.Experiment=abEvaluate(q,bars,r.Date,c,!liveMode,row)
     if liveMode {
      lo,_,_:=sessionBounds(r.At,c);lt:=r.At.In(tehran)
@@ -359,7 +363,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
       if !openingWindow {row.Reason="Model validated for opening entries only; wait for next session"}
      }
     }
-    results<-result{row:row}
+    results<-result{row:row,plans:plans}
    }
   }()
  }
@@ -370,6 +374,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
   r.Attempted++
   if x.err {continue}
   row:=x.row
+  for _,p:=range x.plans {if liveMode&&(!session(time.Now(),c)||time.Since(p.QuoteAt)>time.Duration(c.MaxAgeSeconds)*time.Second){p.Verified=false;if p.State!="RESEARCH"{p.State="UNVERIFIED LIMIT";p.Reason="Quote expired during scan"}};r.TradePlans=append(r.TradePlans,p)}
   if z,ok:=frozenByID[row.ID];ok&&row.Observed&&validPrice(z.Entry) {
    row.Frozen=true;row.FrozenScore=z.Score;row.FrozenExpected=z.Expected;row.FrozenEntry=z.Entry
    row.FrozenVersion=frozen.Version;row.FrozenSharpe=z.Sharpe;row.FrozenHasSharpe=z.HasSharpe
@@ -412,6 +417,8 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  sort.SliceStable(matched,func(i,j int)bool{a,b:=r.Rows[matched[i]],r.Rows[matched[j]];if a.Experiment.Score==b.Experiment.Score {return a.ID<b.ID};return a.Experiment.Score>b.Experiment.Score})
  for i,j:=range matched {r.Rows[j].Experiment.RankB=i+1}
  r.Experiment=abSummarize(r.Rows)
+ sort.SliceStable(r.TradePlans,func(i,j int)bool{a,b:=r.TradePlans[i],r.TradePlans[j];if a.Score==b.Score {if a.ID==b.ID{return a.Rule.Horizon<b.Rule.Horizon};return a.ID<b.ID};return a.Score>b.Score})
+ r.Portfolio=tradeAllocate(r.TradePlans,c,liveMode)
  if !liveMode {r.ReplayEvaluation=assessQuant(r.Rows,false);r.FrozenEvaluation=assessQuant(r.Rows,true)}
  if liveMode {
   if !session(time.Now(),c)||scanDay(time.Now())!=r.Date {r.Warning+="Session ended during scan; no forecast frozen. "} else if e:=quantFreeze(a,r);e!=nil {r.Warning+="Forecast archive write failed: "+e.Error()+". "}
@@ -422,6 +429,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
 type quantChartData struct {
  Mode, Date string
  Plan quantRow
+ TradePlans []tradePlan
  Bars []dailyBar
 }
 func quantRoutes(mux *http.ServeMux,a *App,b *marketBrowser,store *Store,c Config,demo bool) {
@@ -459,6 +467,8 @@ func quantRoutes(mux *http.ServeMux,a *App,b *marketBrowser,store *Store,c Confi
   mu.Lock()
   date,mode:=cached.Date,cached.Mode
   var row quantRow
+  var plans []tradePlan
+  for _,x:=range cached.TradePlans {if x.ID==id{plans=append(plans,x)}}
   for _,x:=range cached.Rows {if x.ID==id {row=x;break}}
   mu.Unlock()
   if row.ID=="" {http.Error(w,"Recompute opportunities before viewing this instrument",404);return}
@@ -472,7 +482,7 @@ func quantRoutes(mux *http.ServeMux,a *App,b *marketBrowser,store *Store,c Confi
   sort.Slice(bars,func(i,j int)bool{return bars[i].Date<bars[j].Date})
   if len(bars)>45 {bars=bars[len(bars)-45:]}
   w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store")
-  _=json.NewEncoder(w).Encode(quantChartData{Mode:mode,Date:date,Plan:row,Bars:bars})
+  _=json.NewEncoder(w).Encode(quantChartData{Mode:mode,Date:date,Plan:row,TradePlans:plans,Bars:bars})
  })
  mux.HandleFunc("/api/opportunities",func(w http.ResponseWriter,req *http.Request){
   if req.Method!="GET" {http.Error(w,"GET only",405);return}

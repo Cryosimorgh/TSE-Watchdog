@@ -201,6 +201,7 @@ func main() {
 		log.Fatal(e)
 	}
 	a := &App{alerts: alerts, configPath: *cfg, ledger: ledger}
+	if !*demoMode && c.HistoryCacheDir == "" { c.HistoryCacheDir = *db + ".histories" }
 	if !*demoMode && c.HistoryCacheDir != "" {
 		a.history = &HistoryCache{Dir: c.HistoryCacheDir}
 	}

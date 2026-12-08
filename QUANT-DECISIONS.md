@@ -15,3 +15,6 @@ Per-session forecast Sharpe = (expected net return − configured cash benchmark
 ## Research shadow experiment
 
 See [RESEARCH-AB.md](RESEARCH-AB.md). A remains unchanged; B adds prior momentum/reversal, volatility and liquidity proxies on paired historical dates, with saved shadow forecasts and performance comparison on /opportunities and its JSON API.
+
+## Multi-horizon trade optimizer
+The default page prioritizes a new limit-entry trade book. Each strategy chooses an entry discount and reward/risk ratio using non-overlapping similar historical regimes, then independently repeats rule selection at chronological test dates. 1/5/20 traded-bar horizons, conservative same-bar stop ordering, no touch-only fills and full-premium stress for options. Portfolio allocation is greedy long-only with shrinkage covariance of aligned daily returns and one shared stress budget; it is not a globally optimal efficient frontier or a broker execution guarantee. Contract premium history may be insufficient; no fabricated option recommendations. Quote freshness/corroboration still gates live allocation. Historical bar gaps/suspensions/corporate actions and order queues remain limitations. The opening-only model remains a benchmark.
