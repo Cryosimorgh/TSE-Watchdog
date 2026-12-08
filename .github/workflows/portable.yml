@@ -90,3 +90,48 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\watchdog.exe -demo -mode once -db "$env:RUNNER_TEMP\watchdog-ci.jsonl"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  publish-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/quant-decision-recap'
+    needs: [test-and-build, windows-native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: watchdog-preview-release-v0.9.0-rc.1
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: watchdog-portable-amd64
+          path: dist
+      - name: Publish validated preview and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v0.9.0-rc.1
+        run: |
+          set -euo pipefail
+          test -s dist/watchdog-windows-amd64.exe
+          test -s dist/watchdog-linux-amd64
+          (cd dist && sha256sum watchdog-windows-amd64.exe watchdog-linux-amd64 > SHA256SUMS.txt)
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Preview release already exists; use a new version for subsequent releases."
+            exit 0
+          fi
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) echo "Unsupported Git commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git tag "$RELEASE_TAG" FETCH_HEAD
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" push origin "refs/tags/$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease --repo "$GITHUB_REPOSITORY" \
+            --title "TSE Watchdog $RELEASE_TAG — quantitative preview" \
+            --notes "Validated Windows and Linux portable builds. Includes Sharpe-aware trade ranking, entry optimization, closed-market forecast recap and experimental A/B diagnostics. Live market performance is not certified. Source commit: $GITHUB_SHA." \
+            dist/watchdog-windows-amd64.exe dist/watchdog-linux-amd64 dist/SHA256SUMS.txt
