@@ -17,7 +17,7 @@ import (
 )
 
 func defaults() Config {
-	return Config{PollSeconds: 60, MaxAgeSeconds: 180, FeeRate: .003, PortfolioToman: 100000000, RiskFraction: .005, Plans: []Plan{{"ضخود1320", 790, 800, 110, 120, 780, 880, 920}, {"طهرم9033", 104000, 106000, 7500, 8000, 108000, 98000, 94000}, {"فولاد", 5900, 5950, 5900, 5950, 5780, 6300, 6500}, {"ضهرم1039", 103000, 104000, 27000, 28000, 100000, 120000, 125000}, {"ضملی1004", 25500, 26500, 3000, 3300, 25000, 29000, 30000}}}
+	return Config{PollSeconds: 60, MaxAgeSeconds: 180, FeeRate: .003, QuantSharpeWeight: .25, PortfolioToman: 100000000, RiskFraction: .005, Plans: []Plan{{"ضخود1320", 790, 800, 110, 120, 780, 880, 920}, {"طهرم9033", 104000, 106000, 7500, 8000, 108000, 98000, 94000}, {"فولاد", 5900, 5950, 5900, 5950, 5780, 6300, 6500}, {"ضهرم1039", 103000, 104000, 27000, 28000, 100000, 120000, 125000}, {"ضملی1004", 25500, 26500, 3000, 3300, 25000, 29000, 30000}}}
 }
 func demo(now time.Time) Snapshot {
 	q := []Quote{}
@@ -54,6 +54,7 @@ func load(path string) (Config, error) {
 	if e == nil {
 		c.RequireLineage = true
 		e = validateCalendar(c)
+		if e == nil { e = validateQuantConfig(c) }
 		if c.HistoryBatch < 0 || c.HistoryBatch > 16 || c.HistoryBatch > 0 && c.HistoryCacheDir == "" {
 			e = fmt.Errorf("HistoryBatch 0–16 requires HistoryCacheDir when enabled")
 		}

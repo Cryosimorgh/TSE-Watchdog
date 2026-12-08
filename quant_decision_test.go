@@ -25,9 +25,9 @@ func TestQuantReplayNoLookahead(t *testing.T) {
 }
 func TestQuantEdgeCeilingAndRisk(t *testing.T) {
  e:=quantEstimate{Mean:1.05,Tail:.97,SE:.001,Samples:60}
- _,s,_,cap:=quantEdge(e,10000,10000,.003)
+ _,s,_,cap,_,_,_:=quantEdge(e,10000,10000,defaults())
  if s<=0||cap<=10000 {t.Fatal(s,cap)}
- _,s2,_,_:=quantEdge(e,10000,cap+1,.003)
+ _,s2,_,_,_,_,_:=quantEdge(e,10000,cap+1,defaults())
  if s2>=0 {t.Fatal("ceiling not conservative",s2)}
 }
 func TestQuantMissingHistoryStillShowsHindsight(t *testing.T) {
@@ -65,4 +65,31 @@ func TestQuantDecisionRecapRoutes(t *testing.T) {
   if w.Code!=200||strings.Contains(body,"ZgotmplZ"){t.Fatalf("%s status=%d",tc.path,w.Code)}
   for _,marker:=range tc.markers {if !strings.Contains(strings.ToUpper(body),strings.ToUpper(marker)){t.Fatalf("%s missing %q",tc.path,marker)}}
  }
+}
+
+func TestQuantSharpePenalizesVolatility(t *testing.T) {
+ c:=defaults()
+ low:=quantEstimate{Mean:1.05,Tail:.99,SE:.001,Samples:60}
+ high:=low;high.SE=.003
+ _,s1,_,cap1,sh1,v1,ok1:=quantEdge(low,10000,10000,c)
+ _,s2,_,cap2,sh2,v2,ok2:=quantEdge(high,10000,10000,c)
+ if !ok1||!ok2||sh1<=sh2||s1<=s2||cap1<=cap2||v1>=v2 {t.Fatal(s1,s2,cap1,cap2,sh1,sh2,v1,v2)}
+ unweighted:=c;unweighted.QuantSharpeWeight=0
+ _,s0,_,cap0,_,_,_:=quantEdge(high,10000,10000,unweighted)
+ if s0<=s2||cap0<=cap2 {t.Fatal("Sharpe weight does not affect optimization")}
+ c.QuantRiskFreePerSession=.002
+ _,s3,_,cap3,sh3,_,_:=quantEdge(low,10000,10000,c)
+ if s3>=s1||cap3>=cap1||sh3>=sh1 {t.Fatal("benchmark not reflected")}
+ _,atCap,_,_,_,_,_:=quantEdge(low,10000,cap3,c)
+ _,above,_,_,_,_,_:=quantEdge(low,10000,cap3+1,c)
+ if atCap < -1e-12||above>=0 {t.Fatal("inconsistent cap",atCap,above)}
+}
+func TestQuantSharpeUndefinedAndCashSessions(t *testing.T) {
+ if _,_,ok:=quantSharpe([]float64{.01,.01,.01},0);ok {t.Fatal("zero-volatility Sharpe must be undefined")}
+ if _,_,ok:=quantSharpe([]float64{0},0);ok {t.Fatal("one observation")}
+ sh,sd,ok:=quantSharpe([]float64{.02,0,-.01},.001)
+ wantSD:=math.Sqrt((math.Pow(.02-.01/3,2)+math.Pow(-.01/3,2)+math.Pow(-.01-.01/3,2))/2)
+ if !ok||math.Abs(sd-wantSD)>1e-10||math.Abs(sh-(.01/3-.001)/wantSD)>1e-10 {t.Fatal(sh,sd)}
+ c:=defaults();c.QuantSharpeWeight=-1
+ if validateQuantConfig(c)==nil {t.Fatal("negative penalty")}
 }

@@ -2,6 +2,8 @@
   "PollSeconds": 60,
   "MaxAgeSeconds": 180,
   "FeeRate": 0.003,
+  "QuantSharpeWeight": 0.25,
+  "QuantRiskFreePerSession": 0,
   "PortfolioToman": 100000000,
   "RiskFraction": 0.005,
   "PrimaryURL": "",

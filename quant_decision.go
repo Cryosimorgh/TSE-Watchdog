@@ -16,7 +16,7 @@ import (
 // Opening-to-last research model. All price inputs and outputs are IRR per unit.
 // A positive score is a conservative modeled edge in basis points, not a
 // probability, a broker fill, or a guarantee of profitability.
-const quantVersion = "opening-edge-v1"
+const quantVersion = "opening-edge-v2-sharpe"
 const quantSlip = 0.001
 const quantMinTrain = 60
 const quantMinTest = 30
@@ -33,15 +33,20 @@ type quantRow struct {
  Quantity, Multiplier, CapitalToman, RiskToman float64
  Samples, Tests, TestTrades, PredictedRank, ActualRank int
  MAE, BaselineMAE, TestNet float64
+ Sharpe, ReturnVolatility, TestSharpe float64
+ HasSharpe, HasTestSharpe bool
  Validated, Verified, Observed, HasModel, HasEntry bool
  ActualExit, ActualReturn, ErrorPP float64
  Frozen bool
  FrozenScore, FrozenExpected, FrozenEntry, FrozenErrorPP, FrozenActual float64
+ FrozenSharpe float64
+ FrozenHasSharpe bool
+ FrozenVersion string
 }
 type quantReport struct {
  Version, Mode, Date, Source, Warning string
  At time.Time
- FeeRate float64
+ FeeRate, SharpeWeight, RiskFreePerSession float64
  Demo, Partial bool
  BoardCount, Eligible, Attempted, Modeled, Validated, Qualified, Observed, FrozenCount int
  Rows, Hindsight []quantRow
@@ -119,22 +124,52 @@ func quantPredict(samples []quantSample,gap float64) quantEstimate {
  for _,v:=range ratios[:n] {tail+=v}
  return quantEstimate{Mean:mean,Tail:tail/float64(n),SE:math.Sqrt(ss/float64(len(ratios)-1)/float64(len(ratios))),Q10:ratios[int(.1*float64(len(ratios)-1))],Q90:ratios[int(.9*float64(len(ratios)-1))],Samples:len(ratios)}
 }
-func quantEdge(e quantEstimate,open,entry,fee float64)(expected,score,tailLoss,maxBuy float64) {
- if e.Samples==0 || !validPrice(open) || !validPrice(entry) {return}
- factor:=open*(1-quantSlip)*(1-fee)
- cost:=entry*(1+fee)
+// The risk-free benchmark is an explicit return fraction for one session.
+// Zero means a cash benchmark, not a claim about prevailing interest rates.
+func validateQuantConfig(c Config) error {
+ if !finiteNonneg(c.QuantSharpeWeight)||c.QuantSharpeWeight>5||!finiteNonneg(c.QuantRiskFreePerSession)||c.QuantRiskFreePerSession>.1 {
+  return fmt.Errorf("QuantSharpeWeight must be 0–5 and QuantRiskFreePerSession 0–0.1")
+ }
+ return nil
+}
+
+func quantSharpe(returns []float64,rf float64)(sharpe,sd float64,ok bool) {
+ if len(returns)<2 {return}
+ var mean float64
+ for _,v:=range returns {if math.IsNaN(v)||math.IsInf(v,0){return 0,0,false};mean+=v}
+ mean/=float64(len(returns))
+ var sum float64
+ for _,v:=range returns {d:=v-mean;sum+=d*d}
+ sd=math.Sqrt(sum/float64(len(returns)-1))
+ if sd<=1e-12||math.IsNaN(sd)||math.IsInf(sd,0) {return 0,0,false}
+ return (mean-rf)/sd,sd,true
+}
+
+// Sharpe enters the objective in return units: excess return minus
+// weight*volatility = volatility*(Sharpe-weight). Never add dimensionless
+// Sharpe directly to a basis-point score. Solve the same objective for entry.
+func quantEdge(e quantEstimate,open,entry float64,c Config)(expected,score,tailLoss,maxBuy,sharpe,vol float64,hasSharpe bool) {
+ if e.Samples<2||!validPrice(open)||!validPrice(entry) {return}
+ factor:=open*(1-quantSlip)*(1-c.FeeRate)
+ cost:=entry*(1+c.FeeRate)
  mean,tail,se:=e.Mean*factor,e.Tail*factor,e.SE*factor
+ sigma:=se*math.Sqrt(float64(e.Samples))
  expected=mean/cost-1
+ vol=sigma/cost
+ excess:=expected-c.QuantRiskFreePerSession
+ if vol>1e-12 {sharpe=excess/vol;hasSharpe=true}
  tailLoss=math.Max(0,1-tail/cost)
- score=expected-.5*tailLoss-1.96*se/cost
- ceiling:=mean-1.96*se
- if ceiling>tail {ceiling=(ceiling+.5*tail)/1.5}
- maxBuy=math.Max(0,math.Floor(ceiling/(1+fee)))
+ score=excess-.5*tailLoss-1.96*se/cost-c.QuantSharpeWeight*vol
+ adjustedMean:=mean-1.96*se-c.QuantSharpeWeight*sigma
+ ceiling:=adjustedMean/(1+c.QuantRiskFreePerSession)
+ if ceiling>tail {ceiling=(adjustedMean+.5*tail)/(1.5+c.QuantRiskFreePerSession)}
+ maxBuy=math.Max(0,math.Floor(ceiling/(1+c.FeeRate)))
  return
 }
-func quantValidate(samples []quantSample,fee float64)(tests,trades int,mae,baseline,net float64) {
+func quantValidate(samples []quantSample,c Config)(tests,trades int,mae,baseline,net,sharpe float64,hasSharpe bool) {
  start:=len(samples)-40
  if start<quantMinTrain {start=quantMinTrain}
+ var sessionReturns []float64
  for i:=start;i<len(samples);i++ {
   s:=samples[i]
   e:=quantPredict(samples[:i],s.gap)
@@ -142,11 +177,18 @@ func quantValidate(samples []quantSample,fee float64)(tests,trades int,mae,basel
   tests++
   mae+=math.Abs(e.Mean-s.ratio)
   baseline+=math.Abs(1-s.ratio)
-  _,score,_,_:=quantEdge(e,1,1+quantSlip,fee)
-  if score>0 {trades++;net+=s.ratio*(1-quantSlip)*(1-fee)/((1+quantSlip)*(1+fee))-1}
+  _,score,_,_,_,_,validSharpe:=quantEdge(e,1,1+quantSlip,c)
+  realized:=0.0 // cash earns zero in the simulated no-trade session
+  if score>0&&validSharpe {
+   trades++
+   realized=s.ratio*(1-quantSlip)*(1-c.FeeRate)/((1+quantSlip)*(1+c.FeeRate))-1
+   net+=realized
+  }
+  sessionReturns=append(sessionReturns,realized)
  }
  if tests>0 {mae/=float64(tests);baseline/=float64(tests)}
  if trades>0 {net/=float64(trades)}
+ sharpe,_,hasSharpe=quantSharpe(sessionReturns,c.QuantRiskFreePerSession)
  return
 }
 func quantEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap bool) quantRow {
@@ -170,10 +212,11 @@ func quantEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap
  e:=quantPredict(samples,opening/prev.Close-1)
  if e.Samples==0 {return r}
  r.HasModel=true;r.Samples=e.Samples
- r.Tests,r.TestTrades,r.MAE,r.BaselineMAE,r.TestNet=quantValidate(samples,c.FeeRate)
+ r.Tests,r.TestTrades,r.MAE,r.BaselineMAE,r.TestNet,r.TestSharpe,r.HasTestSharpe=quantValidate(samples,c)
  r.MAE*=100;r.BaselineMAE*=100;r.TestNet*=100
- r.Validated=r.Tests>=quantMinTest&&r.TestTrades>=10&&r.MAE<=r.BaselineMAE&&r.TestNet>0
- expected,score,tail,maxBuy:=quantEdge(e,opening,entry,c.FeeRate)
+ expected,score,tail,maxBuy,sharpe,vol,hasSharpe:=quantEdge(e,opening,entry,c)
+ r.Sharpe=sharpe;r.ReturnVolatility=100*vol;r.HasSharpe=hasSharpe
+ r.Validated=r.Tests>=quantMinTest&&r.TestTrades>=10&&r.MAE<=r.BaselineMAE&&r.TestNet>0&&r.HasTestSharpe&&r.TestSharpe>0&&r.HasSharpe
  r.Expected=100*expected;r.Score=10000*score;r.TailLoss=100*tail;r.MaxBuy=maxBuy
  r.Target=opening*e.Mean;r.Adverse=opening*e.Q10;r.Upper=opening*e.Q90
  // Long options are sized for full-premium loss; for shares a minimum 10%
@@ -192,7 +235,7 @@ func quantEvaluate(q Quote,raw []dailyBar,day string,c Config,at time.Time,recap
  if score>0 {
   r.Action="WAIT";r.Reason="Wait for entry at or below maximum buy price with verified liquidity"
  }
- if !r.Validated {r.Action="RESEARCH";r.Reason="Walk-forward diagnostic did not clear sample, baseline and net-return gates"}
+ if !r.Validated {r.Action="RESEARCH";r.Reason="Walk-forward diagnostic did not clear sample, baseline, net-return and positive Sharpe gates"}
  if q.Kind!="share" {r.Action="RESEARCH";r.Reason="Exact-contract premium model only; expiry/IV/settlement and option-specific prospective validation required"}
  if recap && r.Validated && score>0 && q.Kind=="share" {r.Action="REPLAY PICK";r.Reason="Opening-price proxy; not an actual order or archived prediction"}
  return r
@@ -233,12 +276,12 @@ func quantReadFrozen(a *App,day string)(quantReport,error) {
  if e!=nil{return r,e}
  defer f.Close()
  if e=json.NewDecoder(f).Decode(&r);e!=nil{return quantReport{},e}
- if r.Version!=quantVersion||r.Date!=day||r.Mode!="LIVE"||r.Demo||scanDay(r.At)!=day||r.FeeRate<0||r.FeeRate>=.1 {return quantReport{},fmt.Errorf("invalid frozen forecast")}
+ if (r.Version!=quantVersion&&r.Version!="opening-edge-v1")||r.Date!=day||r.Mode!="LIVE"||r.Demo||scanDay(r.At)!=day||r.FeeRate<0||r.FeeRate>=.1 {return quantReport{},fmt.Errorf("invalid frozen forecast")}
  return r,nil
 }
 
 func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config,demo bool,now time.Time) quantReport {
- r:=quantReport{Version:quantVersion,At:now,Demo:demo,Mode:"RECAP",Date:quantDay(now,c),FeeRate:c.FeeRate,Source:"Daily open/last proxies; not executable prices"}
+ r:=quantReport{Version:quantVersion,At:now,Demo:demo,Mode:"RECAP",Date:quantDay(now,c),FeeRate:c.FeeRate,SharpeWeight:c.QuantSharpeWeight,RiskFreePerSession:c.QuantRiskFreePerSession,Source:"Daily open/last proxies; not executable prices"}
  if demo {r.Warning="Synthetic fixture data; not live market evidence. "}
  liveMode:=!demo&&session(now,c)
  if liveMode {r.Mode="LIVE";r.Date=scanDay(now);r.Source="Provider board + dated histories; opening-to-close model"}
@@ -326,6 +369,7 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
   row:=x.row
   if z,ok:=frozenByID[row.ID];ok&&row.Observed&&validPrice(z.Entry) {
    row.Frozen=true;row.FrozenScore=z.Score;row.FrozenExpected=z.Expected;row.FrozenEntry=z.Entry
+   row.FrozenVersion=frozen.Version;row.FrozenSharpe=z.Sharpe;row.FrozenHasSharpe=z.HasSharpe
    row.FrozenActual=100*(row.ActualExit*(1-quantSlip)*(1-frozen.FeeRate)/(z.Entry*(1+frozen.FeeRate))-1)
    row.FrozenErrorPP=row.FrozenActual-z.Expected;r.FrozenCount++
   }
