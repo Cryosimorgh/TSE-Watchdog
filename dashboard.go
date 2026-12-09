@@ -413,6 +413,7 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 		mux.HandleFunc("/research", latestHandler(b, store, c))
 	} else {
 		labBrowser = &marketBrowser{load: live, fetch: get, ledger: a.ledger, disk: a.history}
+ if a.engineContext!=nil {labBrowser.ui=newResearchCache(a.engineContext);go labBrowser.ui.run(labBrowser,store,c)}
 		h := latestHandler(labBrowser, store, c)
 		mux.HandleFunc("/browse", h)
 		mux.HandleFunc("/research", h)

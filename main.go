@@ -283,10 +283,7 @@ func main() {
 			}
 		}
 	}
-	scan()
-	if *mode == "once" {
-		return
-	}
+	if *mode == "once" { scan();return }
 	if *mode == "serve" {
 		mux := dashboardRoutes(a, store, *demoMode, c)
 		srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -299,6 +296,7 @@ func main() {
 		}()
 		defer srv.Close()
 	}
+	scan()
 	if a.history != nil && c.HistoryBatch > 0 {
 		go collectHistory(ctx, ledger, c, a.history)
 	}

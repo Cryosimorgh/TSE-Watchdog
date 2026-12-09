@@ -211,3 +211,6 @@ Endpoint references (community documentation, not guarantees):
 - https://github.com/solitraderbusiness/tsetmc-mcp/blob/main/docs/endpoints.md
 - https://github.com/hemoboghosian/fima/blob/master/docs/options.md
 - https://github.com/5j9/tsetmc/blob/main/tsetmc/market_watch.py
+
+### Provider access and responsiveness
+Shares now renders cached results immediately; refresh and ticker history retrieval run in bounded background workers. The legacy TSETMC exact ticker/daily OHLC endpoints are fallback paths. If the CDN is inaccessible, configure a trusted compatible API gateway via `WATCHDOG_TSETMC_BASE` (full API base URL) or a provider-only HTTP proxy via `WATCHDOG_TSETMC_PROXY` (e.g. `http://127.0.0.1:8081`); restart Watchdog. No bypass of TLS certificate checks. Feed access depends on the local network. Original observation dates are preserved; stale caches are research only. `-mode probe` reports provider connectivity. Trade decisions use the same shared navigation and theme as other pages.

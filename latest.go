@@ -17,6 +17,8 @@ import (
 
 // Browsing is intentionally separate from the signal engine and its freshness rules.
 type marketBrowser struct {
+ ui *researchCache
+ refreshMu sync.Mutex
 	disk    *HistoryCache
 	demo    bool
 	ledger  *Ledger
@@ -36,6 +38,7 @@ type dailyBar struct {
 }
 
 type latestView struct {
+ Pending bool
 	ExportBars []dailyBar
 
 	Advanced bool
@@ -69,22 +72,23 @@ func validCode(s string) bool {
 }
 
 func (b *marketBrowser) latest(ctx context.Context, c Config, store *Store) (Snapshot, string, time.Time) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.checked.IsZero() && time.Since(b.checked) < time.Minute {
-		return b.board, "Cached provider lookup (60-second cache)", b.checked
-	}
+	b.refreshMu.Lock()
+ defer b.refreshMu.Unlock()
+ b.mu.Lock()
+ if !b.checked.IsZero() && time.Since(b.checked) < time.Minute {s,t:=b.board,b.checked;b.mu.Unlock();return s,"Cached provider lookup (60-second cache)",t}
+ previous:=b.board
+ b.mu.Unlock()
 	c.SecondaryURL = "" // independent verification is for signals, not browsing
 	s, _ := b.load(ctx, c)
-	b.checked = time.Now()
+	checked:=time.Now()
 	if b.ledger != nil {
-		if e := b.ledger.captureBrowse(s, c, b.checked); e != nil {
+		if e := b.ledger.captureBrowse(s, c, checked); e != nil {
 			s.Notes = append(s.Notes, "Catalog: "+e.Error())
 		}
 	}
 	if len(s.Quotes) == 0 {
-		if len(b.board.Quotes) > 0 {
-			s.Quotes = b.board.Quotes
+		if len(previous.Quotes) > 0 {
+			s.Quotes = previous.Quotes
 			s.Notes = append(s.Notes, "Provider lookup failed or returned no rows; showing previous cached quotes.")
 		} else if store != nil {
 			a, err := store.archive("", false, 1)
@@ -103,15 +107,14 @@ func (b *marketBrowser) latest(ctx context.Context, c Config, store *Store) (Sna
 			s.Notes = append(s.Notes, "Provider and archive unavailable; using persistent catalog for research discovery only. Quote times are original.")
 		}
 	}
-	b.board = s
-	return s, "Latest available provider board (see quote times and feed messages)", b.checked
+	b.mu.Lock();b.board=s;b.checked=checked;b.mu.Unlock()
+ return s, "Latest available provider board (see quote times and feed messages)", checked
 }
 
 func (b *marketBrowser) resolve(ctx context.Context, symbol string) (string, error) {
-	raw, e := b.fetch(ctx, base+"Instrument/GetInstrumentSearch/"+url.PathEscape(symbol))
-	if e != nil {
-		return "", e
-	}
+	if b.ui!=nil {if id:=b.cachedTickerID(symbol);id!=""{return id,nil}}
+ raw,e:=b.fetch(ctx,base+"Instrument/GetInstrumentSearch/"+url.PathEscape(symbol))
+ if e!=nil {if b.ui!=nil&&ctx.Err()==nil{return legacyResolve(ctx,symbol)};return "",e}
 	rs, e := rows(raw, "instrumentSearch")
 	if e != nil {
 		return "", e
@@ -123,7 +126,8 @@ func (b *marketBrowser) resolve(ctx context.Context, symbol string) (string, err
 			ids[id] = true
 		}
 	}
-	if len(ids) != 1 {
+	if len(ids)==0&&b.ui!=nil&&ctx.Err()==nil{return legacyResolve(ctx,symbol)}
+ if len(ids) != 1 {
 		return "", fmt.Errorf("expected one exact ticker match, found %d; check the symbol or contract series", len(ids))
 	}
 	for id := range ids {
@@ -298,12 +302,12 @@ func latestHandler(b *marketBrowser, store *Store, c Config) http.HandlerFunc {
 			http.Error(w, "GET only", 405)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 100*time.Second)
-		defer cancel()
 		q := r.URL.Query()
-		v := b.view(ctx, c, store, q.Get("symbol"), q.Get("date"))
+  var v latestView
+  if b.ui!=nil {v=b.ui.view(b,store,c,q.Get("symbol"),q.Get("date"),q.Get("refresh")=="1")}else{ctx,cancel:=context.WithTimeout(r.Context(),20*time.Second);defer cancel();v=b.view(ctx,c,store,q.Get("symbol"),q.Get("date"))}
 		v.Advanced = q.Get("view") == "advanced"
 		if q.Get("format") == "csv" {
+ if v.Pending {http.Error(w,"Research loading; retry export after results are available",http.StatusServiceUnavailable);return}
 			writeResearchCSV(w, v)
 			return
 		}
