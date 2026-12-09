@@ -301,6 +301,8 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
  var secondary []Quote
  if liveMode {board,secondary=b.load(ctx,c);r.At=time.Now()}
  if !liveMode {
+  // Always refresh the latest provider/catalog even when an archive exists.
+  latest,_,_:=b.latest(ctx,c,store)
   // Prefer the actual historical session universe, not today's survivors.
   if store!=nil&&!demo {
    scans,e:=store.quantOpeningArchive(r.Date,false)
@@ -308,9 +310,9 @@ func quantScan(ctx context.Context,a *App,b *marketBrowser,store *Store,c Config
    if e!=nil {r.Warning+="Session archive unavailable: "+e.Error()+". "}
   }
   if len(board.Quotes)==0 {
-   board,_,_=b.latest(ctx,c,store)
+   board=latest
    r.Source+="; current catalog membership proxy (survivorship bias)"
-  }
+  } else {board.Notes=append(append([]string(nil),board.Notes...),latest.Notes...)}
  }
  if len(board.Quotes)==0 {r.Warning+="No provider or archive board. ";return r}
  r.BoardCount=len(board.Quotes)

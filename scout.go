@@ -52,7 +52,7 @@ func (b *marketBrowser) history(ctx context.Context, symbol, id string) ([]daily
 	raw,e:=b.fetch(ctx,base+"ClosingPrice/GetClosingPriceDailyList/"+id+"/400")
  var bars []dailyBar
  if e==nil{bars,e=parseDaily(raw)}
- if e!=nil&&b.ui!=nil&&ctx.Err()==nil {bars,e=legacyHistory(ctx,id)}
+ if e!=nil&&(b.ui!=nil||b.legacyFallback)&&ctx.Err()==nil {bars,e=legacyHistory(ctx,id)}
  if e!=nil {
   if ok&&len(cached.Bars)>0{return cached.Bars,nil}
   if b.disk!=nil{if x,z:=b.disk.read(id);z==nil&&norm(x.Symbol)==norm(symbol){return x.Bars,nil}}

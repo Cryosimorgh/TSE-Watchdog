@@ -100,7 +100,7 @@ func collectHistory(ctx context.Context, l *Ledger, c Config, cache *HistoryCach
 	if cursor < 0 {
 		cursor = 0
 	}
-	b := &marketBrowser{fetch: get, disk: cache}
+	b := &marketBrowser{fetch: get, disk: cache, legacyFallback:true}
 	run := func() {
 		qs := catalogQuotes(l.snapshot())
 		ids := []Quote{}
@@ -124,7 +124,7 @@ func collectHistory(ctx context.Context, l *Ledger, c Config, cache *HistoryCach
 			q := ids[cursor%len(ids)]
 			cursor = (cursor + 1) % len(ids)
 			f, e := cache.read(q.ID)
-			if e != nil || time.Since(f.Fetched) > 12*time.Hour {
+			if e != nil || time.Since(f.Fetched) > 12*time.Hour || len(f.Bars)==0 || f.Bars[len(f.Bars)-1].Date<quantDay(time.Now(),c) {
 				_, _ = b.history(ctx, q.Symbol, q.ID)
 				select {
 				case <-ctx.Done():
@@ -147,4 +147,17 @@ func collectHistory(ctx context.Context, l *Ledger, c Config, cache *HistoryCach
 			run()
 		}
 	}
+}
+
+ // A cached daily bar is a historical price, never a live quote or option contract.
+func (h *HistoryCache) catalog() []Quote {
+ if h==nil{return nil}
+ entries,e:=os.ReadDir(h.Dir);if e!=nil{return nil}
+ var out []Quote
+ for _,entry:=range entries{if entry.IsDir()||filepath.Ext(entry.Name())!=".json"{continue};id:=entry.Name()[:len(entry.Name())-5];if !validCode(id){continue}
+  x,e:=h.read(id);if e!=nil||optionTicker(x.Symbol){continue}
+  for i:=len(x.Bars)-1;i>=0;i--{b:=x.Bars[i];if !quantBarOK(b){continue};d,e:=time.ParseInLocation("2006-01-02",b.Date,tehran);if e!=nil{continue}
+   out=append(out,Quote{ID:id,Symbol:x.Symbol,Kind:"share",Source:"Cached daily OHLC (date only)",AsOf:time.Time{},Last:b.Last,Close:b.Close,Open:b.Open,Low:b.Low,High:b.High,Volume:b.Volume});_ = d;break}
+ }
+ return out
 }

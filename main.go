@@ -215,11 +215,9 @@ func main() {
 		if *demoMode { // fixed synthetic session date to make output deterministic
 			now = time.Date(2026, 12, 2, 9, 30, 0, 0, tehran)
 			s = demo(now)
-		} else if session(now, c) {
-			s, secondary = live(ctx, c)
-			now = time.Now()
 		} else {
-			s = Snapshot{AsOf: now, Notes: []string{"Outside configured Tehran session; no live entry."}}
+			s, secondary = collectMarket(ctx,c,now,live)
+			now = time.Now()
 		}
 		received:=time.Now()
 		var prev []Quote
@@ -227,7 +225,8 @@ func main() {
 			prev = store.previous(s.Demo)
 		}
 		r := build(s, secondary, prev, c, now)
-		if len(s.Quotes) > 0 && (!s.Demo || !demoSaved) {
+ if !s.Demo&&!session(now,c){r.Rows=nil;r.Liquid=nil}
+		if len(s.Quotes) > 0 && (s.Demo && !demoSaved || !s.Demo && session(now,c)) {
 			if e := store.save(s, r); e != nil {
 				r.Notes = append(r.Notes, "History write failed: "+e.Error())
 			} else if s.Demo {
@@ -243,7 +242,9 @@ func main() {
 			if e := ledger.captureBrowse(researchDemoBoard(), c, time.Now()); e != nil {
 				log.Print("catalog: ", e)
 			}
-		} else if e := ledger.observe(s, secondary, r, c, now); e != nil {
+		} else if !session(now,c) {
+ if e:=ledger.captureBrowse(s,c,now);e!=nil{log.Print("closed market catalog: ",e)}
+ } else if e := ledger.observe(s, secondary, r, c, now); e != nil {
 			log.Print("ledger: ", e)
 		}
 		if !*demoMode {
@@ -252,11 +253,13 @@ func main() {
 			} else if e := ledger.deliverReminders(ctx); e != nil {
 				log.Print("reminders: ", e)
 			}
+			if session(now,c){
 			if e := ledger.recordIV(s, secondary, c, now); e != nil {
 				log.Print("iv archive: ", e)
 			}
 			if e := ledger.paperObserve(s, secondary, c, now); e != nil {
 				log.Print("paper: ", e)
+			}
 			}
 		}
 		alertSnapshot := alerts.withFallback(ctx, s, time.Now(), c)
@@ -297,9 +300,9 @@ func main() {
 		defer srv.Close()
 	}
 	scan()
-	if a.history != nil && c.HistoryBatch > 0 {
-		go collectHistory(ctx, ledger, c, a.history)
-	}
+	if a.history != nil {
+ backfill:=c;if backfill.HistoryBatch==0{backfill.HistoryBatch=8};go collectHistory(ctx,ledger,backfill,a.history)
+ }
 	ticker := time.NewTicker(time.Duration(c.PollSeconds) * time.Second)
 	defer ticker.Stop()
 	for {

@@ -421,6 +421,7 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 	mux.HandleFunc("/history", browse)
 	news := &newsService{demo: demo, config: c}
 	mux.HandleFunc("/news", news.handler)
+ codalRoutes(mux,a,demo)
 	workspaceRoutes(mux, c)
 	if a.ledger != nil && a.ledger.path != "" {
 		mux.HandleFunc("/api/workspace/sync", workspaceSync(a.ledger.path+".workspace.json"))

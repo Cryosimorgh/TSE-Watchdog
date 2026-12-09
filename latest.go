@@ -17,6 +17,7 @@ import (
 
 // Browsing is intentionally separate from the signal engine and its freshness rules.
 type marketBrowser struct {
+ legacyFallback bool
  ui *researchCache
  refreshMu sync.Mutex
 	disk    *HistoryCache
@@ -79,7 +80,7 @@ func (b *marketBrowser) latest(ctx context.Context, c Config, store *Store) (Sna
  previous:=b.board
  b.mu.Unlock()
 	c.SecondaryURL = "" // independent verification is for signals, not browsing
-	s, _ := b.load(ctx, c)
+	s, _ := collectMarket(ctx,c,time.Now(),b.load)
 	checked:=time.Now()
 	if b.ledger != nil {
 		if e := b.ledger.captureBrowse(s, c, checked); e != nil {
@@ -107,7 +108,8 @@ func (b *marketBrowser) latest(ctx context.Context, c Config, store *Store) (Sna
 			s.Notes = append(s.Notes, "Provider and archive unavailable; using persistent catalog for research discovery only. Quote times are original.")
 		}
 	}
-	b.mu.Lock();b.board=s;b.checked=checked;b.mu.Unlock()
+	if len(s.Quotes)==0&&b.disk!=nil{if qs:=b.disk.catalog();len(qs)>0{s.Quotes=qs;s.Notes=append(s.Notes,"Provider unavailable; using last dated local equity histories, no live book.")}}
+ b.mu.Lock();b.board=s;b.checked=checked;b.mu.Unlock()
  return s, "Latest available provider board (see quote times and feed messages)", checked
 }
 
@@ -164,7 +166,7 @@ func parseDaily(raw any) ([]dailyBar, error) {
 }
 
 func (b *marketBrowser) view(ctx context.Context, c Config, store *Store, symbol, date string) latestView {
-	v := latestView{Demo: b.demo, Symbol: norm(symbol), Date: date, MarketState: "Outside configured session — browse only"}
+	v := latestView{Demo: b.demo, Symbol: norm(symbol), Date: date, MarketState: "Market closed — latest available board and historical data"}
 	if b.demo {
 		v.MarketState = "SYNTHETIC DEMO — research UI only"
 	} else if session(time.Now(), c) {
