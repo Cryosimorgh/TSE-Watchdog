@@ -376,7 +376,7 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 			http.NotFound(w, r)
 			return
 		}
-		http.Redirect(w, r, "/research", http.StatusSeeOther)
+		http.Redirect(w, r, "/opportunities", http.StatusSeeOther)
 	})
 	mux.HandleFunc("/live", func(w http.ResponseWriter, r *http.Request) { render(w, "dashboard.html", a.report()) })
 	if a.ledger != nil { mux.HandleFunc("/mock", mockHandler(a,c)) }
@@ -413,6 +413,7 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 		mux.HandleFunc("/research", latestHandler(b, store, c))
 	} else {
 		labBrowser = &marketBrowser{load: live, fetch: get, ledger: a.ledger, disk: a.history}
+ if a.engineContext!=nil {labBrowser.ui=newResearchCache(a.engineContext);go labBrowser.ui.run(labBrowser,store,c)}
 		h := latestHandler(labBrowser, store, c)
 		mux.HandleFunc("/browse", h)
 		mux.HandleFunc("/research", h)
@@ -420,12 +421,14 @@ func dashboardRoutes(a *App, store *Store, demo bool, c Config) *http.ServeMux {
 	mux.HandleFunc("/history", browse)
 	news := &newsService{demo: demo, config: c}
 	mux.HandleFunc("/news", news.handler)
+ codalRoutes(mux,a,demo)
 	workspaceRoutes(mux, c)
 	if a.ledger != nil && a.ledger.path != "" {
 		mux.HandleFunc("/api/workspace/sync", workspaceSync(a.ledger.path+".workspace.json"))
 	}
 	intelligenceRoutes(mux, a.ledger, c)
 	labRoutes(mux, labBrowser, store, a.ledger, c)
+	quantRoutes(mux, a, labBrowser, store, c, demo)
 	mux.HandleFunc("/api/settings/config", configHandler(a.configPath, demo))
 	return mux
 }

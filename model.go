@@ -34,6 +34,7 @@ type Config struct {
 	PollSeconds                                int
 	MaxAgeSeconds                              int
 	FeeRate                                    float64
+	QuantSharpeWeight, QuantRiskFreePerSession   float64
 	PortfolioToman                             float64
 	RiskFraction                               float64
 	PrimaryURL                                 string

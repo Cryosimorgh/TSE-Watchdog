@@ -49,14 +49,15 @@ func (b *marketBrowser) history(ctx context.Context, symbol, id string) ([]daily
 	if ok && time.Since(cached.At) < 10*time.Minute {
 		return cached.Bars, nil
 	}
-	raw, e := b.fetch(ctx, base+"ClosingPrice/GetClosingPriceDailyList/"+id+"/400")
-	if e != nil {
-		return nil, e
-	}
-	bars, e := parseDaily(raw)
-	if e != nil {
-		return nil, e
-	}
+	raw,e:=b.fetch(ctx,base+"ClosingPrice/GetClosingPriceDailyList/"+id+"/400")
+ var bars []dailyBar
+ if e==nil{bars,e=parseDaily(raw)}
+ if e!=nil&&(b.ui!=nil||b.legacyFallback)&&ctx.Err()==nil {bars,e=legacyHistory(ctx,id)}
+ if e!=nil {
+  if ok&&len(cached.Bars)>0{return cached.Bars,nil}
+  if b.disk!=nil{if x,z:=b.disk.read(id);z==nil&&norm(x.Symbol)==norm(symbol){return x.Bars,nil}}
+  return nil,e
+ }
 	if b.disk != nil {
 		if e := b.disk.write(id, symbol, bars, time.Now()); e == nil {
 			if x, e := b.disk.read(id); e == nil {
@@ -65,7 +66,7 @@ func (b *marketBrowser) history(ctx context.Context, symbol, id string) ([]daily
 		}
 	}
 	b.histMu.Lock()
-	if b.hist == nil || len(b.hist) > 512 {
+	if b.hist == nil || len(b.hist) > 8192 {
 		b.hist = map[string]cachedBars{}
 	}
 	b.hist[id] = cachedBars{time.Now(), bars}
@@ -349,4 +350,16 @@ func scoutLimits(c Config) (int, int, int) {
 		w = 4
 	}
 	return e, o, w
+}
+
+func (b *marketBrowser) historyForDay(ctx context.Context,symbol,id,day string)([]dailyBar,error){
+ if b.demo||day==""{return b.history(ctx,symbol,id)}
+ contains:=func(bars []dailyBar)bool{for _,x:=range bars{if x.Date==day&&quantBarOK(x){return true}};return false}
+ minFetch,e:=time.ParseInLocation("2006-01-02",day,tehran)
+ if e!=nil{return b.history(ctx,symbol,id)}
+ minFetch=minFetch.Add(13*time.Hour+30*time.Minute)
+ b.histMu.Lock();x,ok:=b.hist[id];b.histMu.Unlock()
+ if ok&&x.At.After(minFetch)&&contains(x.Bars){return x.Bars,nil}
+ if b.disk!=nil{if x,e:=b.disk.read(id);e==nil&&norm(x.Symbol)==norm(symbol)&&x.Fetched.After(minFetch)&&contains(x.Bars){return x.Bars,nil}}
+ return b.history(ctx,symbol,id)
 }

@@ -76,17 +76,17 @@ func TestArchiveRoutes(t *testing.T) {
 	}
 }
 
-func TestFourTabNavigation(t *testing.T){
+func TestFiveTabNavigation(t *testing.T){
 	var b strings.Builder
 	if err:=page.ExecuteTemplate(&b,"nav",nil);err!=nil{t.Fatal(err)}
 	s:=b.String()
-	if strings.Count(s,"<a ")!=4 {t.Fatal(s)}
-	for _,p:=range []string{"/research","/options","/mock","/alerts"}{if !strings.Contains(s,p){t.Fatal(p)}}
+	if strings.Count(s,"<a ")!=5 {t.Fatal(s)}
+	for _,p:=range []string{"/opportunities","/research","/options","/mock","/alerts"}{if !strings.Contains(s,p){t.Fatal(p)}}
 }
 
-func TestHomeOpensShareScout(t *testing.T){
+func TestHomeOpensTradeDecisions(t *testing.T){
 	m:=dashboardRoutes(&App{},nil,false,defaults())
 	w:=httptest.NewRecorder()
 	m.ServeHTTP(w,httptest.NewRequest("GET","/",nil))
-	if w.Code!=303||w.Header().Get("Location")!="/research"{t.Fatalf("home: %d %s",w.Code,w.Header().Get("Location"))}
+	if w.Code!=303||w.Header().Get("Location")!="/opportunities"{t.Fatalf("home: %d %s",w.Code,w.Header().Get("Location"))}
 }

@@ -17,23 +17,28 @@ import (
 const base = "https://cdn.tsetmc.com/api/"
 
 var client = &http.Client{Timeout: 12 * time.Second}
+ var providerOnce sync.Once
+ var providerClient *http.Client
+ func providerHTTP()*http.Client {providerOnce.Do(func(){tr:=http.DefaultTransport.(*http.Transport).Clone();tr.MaxIdleConnsPerHost=12;tr.ResponseHeaderTimeout=8*time.Second;if p:=os.Getenv("WATCHDOG_TSETMC_PROXY");p!=""{if u,e:=url.Parse(p);e==nil&&u.Host!=""{tr.Proxy=http.ProxyURL(u)}};providerClient=&http.Client{Timeout:10*time.Second,Transport:tr}});return providerClient}
 
 type obj map[string]any
 
 func get(ctx context.Context, u string) (any, error) {
-	req, e := http.NewRequestWithContext(ctx, "GET", u, nil)
+ isProvider:=strings.HasPrefix(u,base)
+ if isProvider {if alt:=strings.TrimSpace(os.Getenv("WATCHDOG_TSETMC_BASE"));alt!=""{u=strings.TrimRight(alt,"/")+"/"+strings.TrimPrefix(u,base)}}
+ req, e := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if e != nil {
 		return nil, e
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 TSE-Watchdog/0.1")
 	req.Header.Set("Accept", "application/json")
-	res, e := client.Do(req)
+	hc:=client;if isProvider{hc=providerHTTP()};res,e:=hc.Do(req)
 	if e != nil {
 		return nil, e
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+		return nil, fmt.Errorf("%s HTTP %d", req.URL.Host, res.StatusCode)
 	}
 	d := json.NewDecoder(io.LimitReader(res.Body, 32<<20))
 	d.UseNumber()

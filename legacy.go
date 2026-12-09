@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+ "net/url"
+ "time"
+ "sort"
 	"strconv"
 	"strings"
 )
@@ -16,7 +19,7 @@ func legacyBoard(ctx context.Context) ([]Quote, error) {
 		return nil, e
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
-	res, e := client.Do(req)
+	res, e := providerHTTP().Do(req)
 	if e != nil {
 		return nil, e
 	}
@@ -85,4 +88,37 @@ func optionTicker(s string) bool {
 	}
 	c := r[len(r)-1]
 	return c >= '0' && c <= '9' || c >= '۰' && c <= '۹' || c >= '٠' && c <= '٩'
+}
+
+func legacyText(ctx context.Context,path string)(string,error){
+ req,e:=http.NewRequestWithContext(ctx,"GET","https://old.tsetmc.com/tsev2/data/"+path,nil);if e!=nil{return "",e}
+ req.Header.Set("User-Agent","Mozilla/5.0")
+ res,e:=providerHTTP().Do(req);if e!=nil{return "",e};defer res.Body.Close()
+ if res.StatusCode!=200{return "",fmt.Errorf("legacy HTTP %d",res.StatusCode)}
+ b,e:=io.ReadAll(io.LimitReader(res.Body,8<<20));return string(b),e
+}
+func legacyResolve(ctx context.Context,symbol string)(string,error){
+ raw,e:=legacyText(ctx,"search.aspx?skey="+url.QueryEscape(symbol));if e!=nil{return "",e}
+ ids:=map[string]bool{}
+ for _,line:=range strings.Split(raw,";"){a:=strings.Split(line,",");if len(a)>=3&&norm(a[0])==norm(symbol)&&validCode(a[2]){ids[a[2]]=true}}
+ if len(ids)==1{for id:=range ids{return id,nil}}
+ return "",fmt.Errorf("legacy exact ticker lookup: %d matches",len(ids))
+}
+func parseLegacyHistory(raw string)([]dailyBar,error){
+ var bars []dailyBar;seen:=map[string]bool{}
+ for _,line:=range strings.Split(raw,";"){
+  a:=strings.Split(strings.TrimSpace(line),",");if len(a)<10{continue}
+  d,e:=time.Parse("20060102",a[0]);if e!=nil{continue}
+  date:=d.Format("2006-01-02");if seen[date]{continue}
+  n:=func(i int)float64{v,_:=strconv.ParseFloat(a[i],64);return v}
+  b:=dailyBar{Date:date,High:n(1),Low:n(2),Close:n(3),Last:n(4),Open:n(5),Volume:n(8),NoTrades:n(9)==0}
+  if !quantBarOK(b){continue};seen[date]=true;bars=append(bars,b)
+ }
+ if len(bars)==0{return nil,fmt.Errorf("legacy history: no valid dated OHLC rows")}
+ sort.Slice(bars,func(i,j int)bool{return bars[i].Date<bars[j].Date})
+ return bars,nil
+}
+func legacyHistory(ctx context.Context,id string)([]dailyBar,error){
+ if !validCode(id){return nil,fmt.Errorf("invalid exact instrument ID")}
+ raw,e:=legacyText(ctx,"InstTradeHistory.aspx?i="+id+"&Top=400&A=0");if e!=nil{return nil,e};return parseLegacyHistory(raw)
 }

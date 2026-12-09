@@ -81,6 +81,7 @@ func validateWorkspaceConfig(b []byte) (Config, error) {
 		return c, fmt.Errorf("HistoryBatch 0–16 requires HistoryCacheDir when enabled")
 	}
 	c.RequireLineage = true
+	if e := validateQuantConfig(c); e != nil { return c, e }
 	if e := validateCalendar(c); e != nil {
 		return c, e
 	}

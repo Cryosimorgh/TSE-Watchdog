@@ -17,7 +17,7 @@ import (
 )
 
 func defaults() Config {
-	return Config{PollSeconds: 60, MaxAgeSeconds: 180, FeeRate: .003, PortfolioToman: 100000000, RiskFraction: .005, Plans: []Plan{{"ضخود1320", 790, 800, 110, 120, 780, 880, 920}, {"طهرم9033", 104000, 106000, 7500, 8000, 108000, 98000, 94000}, {"فولاد", 5900, 5950, 5900, 5950, 5780, 6300, 6500}, {"ضهرم1039", 103000, 104000, 27000, 28000, 100000, 120000, 125000}, {"ضملی1004", 25500, 26500, 3000, 3300, 25000, 29000, 30000}}}
+	return Config{PollSeconds: 60, MaxAgeSeconds: 180, FeeRate: .003, QuantSharpeWeight: .25, PortfolioToman: 100000000, RiskFraction: .005, Plans: []Plan{{"ضخود1320", 790, 800, 110, 120, 780, 880, 920}, {"طهرم9033", 104000, 106000, 7500, 8000, 108000, 98000, 94000}, {"فولاد", 5900, 5950, 5900, 5950, 5780, 6300, 6500}, {"ضهرم1039", 103000, 104000, 27000, 28000, 100000, 120000, 125000}, {"ضملی1004", 25500, 26500, 3000, 3300, 25000, 29000, 30000}}}
 }
 func demo(now time.Time) Snapshot {
 	q := []Quote{}
@@ -54,6 +54,7 @@ func load(path string) (Config, error) {
 	if e == nil {
 		c.RequireLineage = true
 		e = validateCalendar(c)
+		if e == nil { e = validateQuantConfig(c) }
 		if c.HistoryBatch < 0 || c.HistoryBatch > 16 || c.HistoryBatch > 0 && c.HistoryCacheDir == "" {
 			e = fmt.Errorf("HistoryBatch 0–16 requires HistoryCacheDir when enabled")
 		}
@@ -96,6 +97,7 @@ func printReport(r Report) {
 }
 
 type App struct {
+	engineContext context.Context
 	history    *HistoryCache
 	configPath string
 	alerts     *AlertStore
@@ -199,7 +201,8 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	a := &App{alerts: alerts, configPath: *cfg, ledger: ledger}
+	a := &App{alerts: alerts, configPath: *cfg, ledger: ledger, engineContext:ctx}
+	if !*demoMode && c.HistoryCacheDir == "" { c.HistoryCacheDir = *db + ".histories" }
 	if !*demoMode && c.HistoryCacheDir != "" {
 		a.history = &HistoryCache{Dir: c.HistoryCacheDir}
 	}
@@ -212,11 +215,9 @@ func main() {
 		if *demoMode { // fixed synthetic session date to make output deterministic
 			now = time.Date(2026, 12, 2, 9, 30, 0, 0, tehran)
 			s = demo(now)
-		} else if session(now, c) {
-			s, secondary = live(ctx, c)
-			now = time.Now()
 		} else {
-			s = Snapshot{AsOf: now, Notes: []string{"Outside configured Tehran session; no live entry."}}
+			s, secondary = collectMarket(ctx,c,now,live)
+			now = time.Now()
 		}
 		received:=time.Now()
 		var prev []Quote
@@ -224,7 +225,8 @@ func main() {
 			prev = store.previous(s.Demo)
 		}
 		r := build(s, secondary, prev, c, now)
-		if len(s.Quotes) > 0 && (!s.Demo || !demoSaved) {
+ if !s.Demo&&!session(now,c){r.Rows=nil;r.Liquid=nil}
+		if len(s.Quotes) > 0 && (s.Demo && !demoSaved || !s.Demo && session(now,c)) {
 			if e := store.save(s, r); e != nil {
 				r.Notes = append(r.Notes, "History write failed: "+e.Error())
 			} else if s.Demo {
@@ -240,7 +242,9 @@ func main() {
 			if e := ledger.captureBrowse(researchDemoBoard(), c, time.Now()); e != nil {
 				log.Print("catalog: ", e)
 			}
-		} else if e := ledger.observe(s, secondary, r, c, now); e != nil {
+		} else if !session(now,c) {
+ if e:=ledger.captureBrowse(s,c,now);e!=nil{log.Print("closed market catalog: ",e)}
+ } else if e := ledger.observe(s, secondary, r, c, now); e != nil {
 			log.Print("ledger: ", e)
 		}
 		if !*demoMode {
@@ -249,11 +253,13 @@ func main() {
 			} else if e := ledger.deliverReminders(ctx); e != nil {
 				log.Print("reminders: ", e)
 			}
+			if session(now,c){
 			if e := ledger.recordIV(s, secondary, c, now); e != nil {
 				log.Print("iv archive: ", e)
 			}
 			if e := ledger.paperObserve(s, secondary, c, now); e != nil {
 				log.Print("paper: ", e)
+			}
 			}
 		}
 		alertSnapshot := alerts.withFallback(ctx, s, time.Now(), c)
@@ -280,10 +286,7 @@ func main() {
 			}
 		}
 	}
-	scan()
-	if *mode == "once" {
-		return
-	}
+	if *mode == "once" { scan();return }
 	if *mode == "serve" {
 		mux := dashboardRoutes(a, store, *demoMode, c)
 		srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -296,9 +299,10 @@ func main() {
 		}()
 		defer srv.Close()
 	}
-	if a.history != nil && c.HistoryBatch > 0 {
-		go collectHistory(ctx, ledger, c, a.history)
-	}
+	scan()
+	if a.history != nil {
+ backfill:=c;if backfill.HistoryBatch==0{backfill.HistoryBatch=8};go collectHistory(ctx,ledger,backfill,a.history)
+ }
 	ticker := time.NewTicker(time.Duration(c.PollSeconds) * time.Second)
 	defer ticker.Stop()
 	for {

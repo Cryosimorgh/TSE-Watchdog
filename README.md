@@ -1,5 +1,7 @@
 # TSE Watchdog — v0.8 research, validation and execution simulation
 
+**Quantitative scanner and closed-market recap:** [opening-edge v1](QUANT-DECISIONS.md). The landing page is now `/opportunities`; previous research tools remain available.
+
 ### Four-tab workspace
 
 Shares, Options, Mock trading, Alerts. The root redirects to Shares. Advanced research, full contract matrices and existing tools remain available through contextual details/secondary links rather than navigation tabs. The new isolated mock account uses the configured portfolio value as starting cash, the most recently fetched board during the session, displayed bid/ask/depth and estimated fees; undated quotes are explicitly unverified. It does not modify existing actual or strict paper positions, infer exchange timestamps, settle expired options automatically, or send brokerage orders. Old mock trades remain in the ledger. Changing configured starting capital changes available mock cash.\n
@@ -209,3 +211,9 @@ Endpoint references (community documentation, not guarantees):
 - https://github.com/solitraderbusiness/tsetmc-mcp/blob/main/docs/endpoints.md
 - https://github.com/hemoboghosian/fima/blob/master/docs/options.md
 - https://github.com/5j9/tsetmc/blob/main/tsetmc/market_watch.py
+
+### Provider access and responsiveness
+Shares now renders cached results immediately; refresh and ticker history retrieval run in bounded background workers. The legacy TSETMC exact ticker/daily OHLC endpoints are fallback paths. If the CDN is inaccessible, configure a trusted compatible API gateway via `WATCHDOG_TSETMC_BASE` (full API base URL) or a provider-only HTTP proxy via `WATCHDOG_TSETMC_PROXY` (e.g. `http://127.0.0.1:8081`); restart Watchdog. No bypass of TLS certificate checks. Feed access depends on the local network. Original observation dates are preserved; stale caches are research only. `-mode probe` reports provider connectivity. Trade decisions use the same shared navigation and theme as other pages.
+
+### Closed-market collection and CODAL
+Market data is retrieved outside sessions in once/watch/serve modes. Closed-market observations update the persistent catalog, while only in-session snapshots enter the intraday archive; this avoids assigning yesterday's prices to today's trade date. Daily history backfill runs in bounded batches and cached equity histories can support research when the board is unavailable. Live verification still requires fresh active in-session quotes. The CODAL tab maintains a persistent rolling disclosure index with exact ticker search, category filters, original publication date strings and official report/PDF/Excel links. Search uses the public website endpoint (not a documented stable API), sequential requests with a 2-second gap, no captcha bypass. API references: https://github.com/amirziveh/codal-skill (MIT), https://github.com/sepehr071/codal-mcp, https://github.com/dadjoyan/iranquant. Native Go implementation; no third-party source copied. Financial statement numeric extraction and point-in-time scoring are not implemented yet.

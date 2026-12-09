@@ -1,0 +1,1 @@
+'use strict';setTimeout(()=>{if(document.visibilityState==='visible'&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)){const u=new URL(location.href);u.searchParams.delete('refresh');location.replace(u);}},5000);

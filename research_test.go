@@ -103,7 +103,7 @@ func TestNewsAndDemoResearchRoutes(t *testing.T) {
 	}
 	defer s.close()
 	mux := dashboardRoutes(&App{}, s, true, defaults())
-	for path, markers := range map[string][]string{"/research": {"Automatically ranked candidates", "SYNTHETIC DEMO", "فملی"}, "/research?symbol=فملی&view=advanced": {"research-chart", "data-tech=", "5-session empirical scenarios", "Historical strategy replay"}, "/news": {"News & catalysts", "Demo mode", "LLM research assistant"}} {
+	for path, markers := range map[string][]string{"/research": {"Ranked shares", "SYNTHETIC DEMO", "فملی"}, "/research?symbol=فملی&view=advanced": {"research-chart", "data-tech=", "5-session empirical scenarios", "Historical strategy replay"}, "/news": {"News & catalysts", "Demo mode", "LLM research assistant"}} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		body := w.Body.String()
